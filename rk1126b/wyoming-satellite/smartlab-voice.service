@@ -1,0 +1,20 @@
+[Unit]
+Description=SmartLab Wyoming Satellite (RK1126B Voice)
+After=network.target bluetooth.service pulseaudio.service
+Requires=bluetooth.service
+
+[Service]
+Type=simple
+User=root
+WorkingDirectory=/opt/wyoming-satellite
+Environment=HA_HOST=192.168.1.100
+Environment=HA_PORT=10300
+Environment=MIC_DEVICE=default
+Environment=SPEAKER_DEVICE=default
+Environment=SATELLITE_NAME=smartlab-rk1126b
+ExecStart=/opt/smartlab/bin/bash /opt/smartlab-voice/start.sh
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target

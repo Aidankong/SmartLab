@@ -1,0 +1,18 @@
+# SmartLab
+esphome/secrets.yaml
+face-data/
+face-models/
+whisper-data/
+piper-data/
+mosquitto/data/
+mosquitto/log/
+homeassistant/.storage/
+homeassistant/.cache/
+homeassistant/.HA_VERSION
+homeassistant/.ha_run.lock
+homeassistant/home-assistant*.log*
+homeassistant/home-assistant_v2.db*
+*.pyc
+__pycache__/
+.env
+.claude/

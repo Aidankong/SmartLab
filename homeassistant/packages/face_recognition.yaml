@@ -1,0 +1,38 @@
+automation:
+  - id: face_known_member_greeting
+    alias: "识别到成员 - 播报欢迎语"
+    trigger:
+      - platform: webhook
+        webhook_id: face_detected
+        allowed_methods:
+          - POST
+    condition:
+      - condition: template
+        value_template: "{{ trigger.json.is_known == true }}"
+    action:
+      - service: tts.speak
+        target:
+          entity_id: tts.piper
+        data:
+          message: "{{ trigger.json.greeting }}"
+
+  - id: face_unknown_alert
+    alias: "识别到陌生人 - 语音报警"
+    trigger:
+      - platform: webhook
+        webhook_id: face_detected
+        allowed_methods:
+          - POST
+    condition:
+      - condition: template
+        value_template: "{{ trigger.json.is_known == false }}"
+    action:
+      - service: tts.speak
+        target:
+          entity_id: tts.piper
+        data:
+          message: "注意，检测到陌生人进入实验室"
+      - service: persistent_notification.create
+        data:
+          title: "陌生人警报"
+          message: "检测到陌生人进入，请查看监控"
