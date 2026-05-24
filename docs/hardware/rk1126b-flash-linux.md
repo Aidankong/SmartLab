@@ -2,11 +2,24 @@
 
 ## 前提
 
-正点原子 ATK-RK1126B 基于 RV1126 芯片。注意：正点原子有两款 — **ATK-DLRV1126B**（带"D"是 Linux 版）和 ATK-RK1126B。确认你的板子型号，下载对应资料。
+正点原子 ATK-DLRV1126B 基于 RV1126 芯片，是带 Linux 资料包的版本。注意：正点原子有两款 — **ATK-DLRV1126B**（带"D"是 Linux 版）和 ATK-RK1126B。当前项目按 **ATK-DLRV1126B** 准备，下载资料时不要选错板型。
+
+TF 卡只用于制作官方 Linux 启动/烧写卡，不能直接把本仓库烧录进去。本仓库的 `rk1126b/` 服务需要在板子刷好 Linux、能 SSH 登录后再复制并安装。
 
 ## 第一步：下载官方资料
 
-正点原子资料下载中心：http://www.openedv.com/docs/boards/arm-linux/RV1126%20Linuxhxb.html
+正点原子资料下载中心：
+
+- RV1126B Linux开发板：http://www.openedv.com/docs/boards/arm-linux/RV1126B%20Linux.html
+- RV1126B Linux核心板：http://www.openedv.com/docs/boards/arm-linux/RV1126B%20Linuxhxb.html
+
+官方网盘入口：
+
+- 开发板资料盘：https://pan.baidu.com/s/19LFDWw4NwikkdH8neFWVJA?pwd=bpmv ，提取码：`bpmv`
+- 核心板资料盘：https://pan.baidu.com/s/1fqTMn8ByFNBNW_KFF0nNBg?pwd=b46m ，提取码：`b46m`
+- 工具盘：https://pan.baidu.com/s/1HPjMir4PdoJxXg_csjJwEA?pwd=egcj ，提取码：`egcj`
+
+如果你手上是完整开发板，优先看“开发板资料盘”；如果只有核心板/自制底板，才看“核心板资料盘”。
 
 需要下载：
 1. **镜像/固件包** — 预编译好的 Linux 系统镜像
@@ -88,16 +101,17 @@ ssh root@<rk1126b-ip>
 
 ## 第五步：安装 SmartLab 服务
 
-登录 RK1126B 后，执行 rk1126b 的 setup.sh：
+登录 RK1126B 后，把本仓库里的 `rk1126b/` 目录复制到板子，再执行里面的 `setup.sh`：
 ```bash
 # 从 Ubuntu 机器 SCP 传输文件
-scp -r /home/luxsan_aard/SmartLab/rk1126b/* root@<rk1126b-ip>:/opt/
+scp -r /home/luxsan_aard/SmartLab/rk1126b root@<rk1126b-ip>:/opt/smartlab-rk1126b
 
 # SSH 到 RK1126B
 ssh root@<rk1126b-ip>
 
 # 执行初始化
-bash /opt/setup.sh
+cd /opt/smartlab-rk1126b
+bash setup.sh
 ```
 
 ## 串口调试线接线（如果需要）

@@ -61,7 +61,7 @@ C930e 视频 -> RK1126B 人脸识别 -> HA webhook -> Piper TTS -> RK1126B -> �
 动作：
 - 按 `docs/hardware/rk1126b-flash-linux.md` 刷 Linux。
 - 配 WiFi，确保 RK1126B 能 ping 通 Ubuntu。
-- 复制 `rk1126b/` 目录到 RK1126B 的 `/opt`。
+- 复制 `rk1126b/` 目录到 RK1126B 的 `/opt/smartlab-rk1126b`，然后在该目录执行 `bash setup.sh`。
 - 配对蓝牙音响。
 - 先用板载麦克风跑通 Wyoming Satellite，再接 C930e 后改用 C930e 麦克风。
 

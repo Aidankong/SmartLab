@@ -67,6 +67,18 @@ opencv_det_net = None
 opencv_rec_net = None
 
 
+def parse_det_output(outputs, image_width, image_height):
+    """解析 RKNN 检测输出。
+
+    不同 RKNN 人脸检测模型的输出张量格式差异很大，不能在没有模型说明时硬猜。
+    这里显式抛出异常，让调用方自动回退到 OpenCV/Haar，避免生产服务崩溃。
+    """
+    raise NotImplementedError(
+        "RKNN detection output parser is model-specific; "
+        "set it after choosing the exact face_detection.rknn model"
+    )
+
+
 def load_opencv_fallback():
     """OpenCV DNN 回退（无 NPU 时使用）"""
     global opencv_det_net, opencv_rec_net
@@ -87,17 +99,24 @@ def load_opencv_fallback():
 
 def detect_faces(img):
     """人脸检测"""
+    global face_det_model
     h, w = img.shape[:2]
     if face_det_model:
-        # RKNN NPU 推理
-        input_img = cv2.resize(img, (320, 320))
-        input_img = input_img.astype(np.float32)
-        input_img -= [104, 117, 123]
-        outputs = face_det_model.inference(inputs=[input_img])
-        # 解析检测框（具体解析逻辑取决于模型输出格式）
-        boxes = parse_det_output(outputs, w, h)
-        return boxes
-    elif opencv_det_net:
+        try:
+            # RKNN NPU 推理
+            input_img = cv2.resize(img, (320, 320))
+            input_img = input_img.astype(np.float32)
+            input_img -= [104, 117, 123]
+            outputs = face_det_model.inference(inputs=[input_img])
+            return parse_det_output(outputs, w, h)
+        except NotImplementedError as e:
+            logger.warning(f"{e}; falling back to OpenCV/Haar detection")
+            face_det_model = None
+        except Exception as e:
+            logger.error(f"RKNN face detection failed: {e}; falling back to OpenCV/Haar detection")
+            face_det_model = None
+
+    if opencv_det_net:
         # OpenCV DNN 回退
         blob = cv2.dnn.blobFromImage(cv2.resize(img, (300, 300)), 1.0, (300, 300), [104, 117, 123])
         opencv_det_net.setInput(blob)

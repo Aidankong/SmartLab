@@ -1,6 +1,7 @@
 [Unit]
 Description=SmartLab Face Recognition (RK1126B)
-After=network.target
+After=network-online.target
+Wants=network-online.target
 
 [Service]
 Type=simple

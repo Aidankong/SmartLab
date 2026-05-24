@@ -16,3 +16,6 @@ homeassistant/home-assistant_v2.db*
 __pycache__/
 .env
 .claude/
+
+# Official vendor downloads/manual bundles
+【正点原子】*/

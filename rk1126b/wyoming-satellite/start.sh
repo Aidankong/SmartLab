@@ -3,35 +3,44 @@
 # RK1126B 语音终端：C930e USB 麦克风拾音 + 蓝牙音响输出
 # 通过 Wyoming 协议与 Home Assistant 对接
 
-set -e
+set -euo pipefail
 
 HA_HOST="${HA_HOST:-192.168.1.100}"
-HA_PORT="${HA_PORT:-10300}"
 MIC_DEVICE="${MIC_DEVICE:-default}"
 SPEAKER_DEVICE="${SPEAKER_DEVICE:-default}"
 SATELLITE_NAME="${SATELLITE_NAME:-smartlab-rk1126b}"
+PYTHON_BIN="${PYTHON_BIN:-/opt/smartlab/bin/python}"
+PIP_BIN="${PIP_BIN:-/opt/smartlab/bin/pip}"
+WYOMING_DIR="${WYOMING_DIR:-/opt/wyoming-satellite}"
+
+if [ ! -x "${PYTHON_BIN}" ]; then
+    PYTHON_BIN="$(command -v python3)"
+fi
+
+if [ ! -x "${PIP_BIN}" ]; then
+    PIP_BIN="$(command -v pip3 || command -v pip)"
+fi
 
 echo "Starting Wyoming Satellite..."
-echo "  HA: ${HA_HOST}:${HA_PORT}"
+echo "  HA: ${HA_HOST}"
 echo "  MIC: ${MIC_DEVICE}"
 echo "  Speaker: ${SPEAKER_DEVICE}"
+echo "  Python: ${PYTHON_BIN}"
 
 # 安装 Wyoming Satellite（首次运行）
-if [ ! -d "/opt/wyoming-satellite" ]; then
+if [ ! -d "${WYOMING_DIR}" ]; then
     echo "Installing wyoming-satellite..."
-    cd /opt
-    git clone https://github.com/rhasspy/wyoming-satellite.git
-    cd wyoming-satellite
-    pip install -r requirements.txt
+    git clone https://github.com/rhasspy/wyoming-satellite.git "${WYOMING_DIR}"
+    "${PIP_BIN}" install -r "${WYOMING_DIR}/requirements.txt"
 fi
 
 # 查看 USB 音频设备
 echo "Available audio devices:"
 arecord -l 2>/dev/null || true
 
-cd /opt/wyoming-satellite
+cd "${WYOMING_DIR}"
 
-python3 __main__.py \
+"${PYTHON_BIN}" __main__.py \
     --name "${SATELLITE_NAME}" \
     --uri "tcp://0.0.0.0:10700" \
     --mic-command "arecord -D ${MIC_DEVICE} -r 16000 -c 1 -f S16_LE -t raw" \
