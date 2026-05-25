@@ -2,23 +2,22 @@
 
 ## 当前目标
 
-在物料逐步到货的情况下，先把 Ubuntu 中枢、RK1126B 边缘节点、语音播报、人脸识别和 Zigbee 灯光逐步打通。门禁自动/语音开门先列为待审批功能，系统优先保持本地局域网可用，避免依赖云端平台。
+在物料逐步到货的情况下，先把 Ubuntu 中枢、RK1126B 边缘节点、语音播报、人脸识别和 WiFi 开发板灯控节点逐步打通。灯光控制不再使用 Zigbee 作为主链路；门禁自动/语音开门先列为待审批功能，系统优先保持本地局域网可用，避免依赖云端平台。
 
 ## 当前硬件状态
 
 已到位：
-- Ubuntu 电脑：运行 Home Assistant、Whisper、Piper、openWakeWord、MQTT。
-- 正点原子 RK1126B：计划作为边缘节点，负责摄像头、麦克风、蓝牙音响、人脸识别和 Wyoming Satellite；当前缺 TF 卡，暂不能刷机。
+- 正点原子 RK1126B：已刷入 Buildroot 2024.02，串口可登录，已通过 `RoboticLab` WiFi 接入局域网；后续负责摄像头、麦克风、蓝牙音响、人脸识别和 Wyoming Satellite。
+- TR1800 路由器：已作为本地局域网使用，`RoboticLab` WiFi 可用。
+
+待就位：
+- Ubuntu/HA 主机：后续运行 Home Assistant、Whisper、Piper、openWakeWord、MQTT，并接入 `RoboticLab` 局域网。
+- 罗技 C930e：USB 摄像头，后续接 RK1126B；摄像头自带麦克风，优先作为语音输入。
 
 在路上：
-- TF 卡：用于 RK1126B 刷 Linux。
 - 蓝牙音响：语音播报输出。
-- Zigbee USB 协调器：插 Ubuntu，供 ZHA 使用。
-- Zigbee HA 开关：灯光开关和门禁触发开关。
-
-待取回：
-- 罗技 C930e：USB 摄像头，后续接 RK1126B；摄像头自带麦克风，优先作为语音输入。
-- TR1800 路由器：实验室局域网核心。
+- Zigbee USB 协调器：不再作为灯光主链路，可作为后续传感器或备用方案。
+- Zigbee HA 开关：不再作为灯光主控。
 
 详细物料状态见 `docs/hardware/materials-status.md`。
 
@@ -28,7 +27,8 @@
 
 ```text
 C930e 麦克风 -> RK1126B Wyoming Satellite -> Ubuntu Whisper -> HA Conversation
--> ZHA -> Zigbee 灯光开关 -> Piper TTS -> RK1126B -> 蓝牙音响
+-> WiFi 灯控节点 -> 隔离继电器/接触器 -> 实验室灯
+-> Piper TTS -> RK1126B -> 蓝牙音响
 ```
 
 人脸识别：
@@ -59,8 +59,9 @@ C930e 视频 -> RK1126B 人脸识别 -> HA webhook -> Piper TTS -> RK1126B -> �
 目标：先把 RK1126B 作为语音播放/采集节点跑通，不等 Zigbee。
 
 动作：
-- 按 `docs/hardware/rk1126b-flash-linux.md` 刷 Linux。
-- 配 WiFi，确保 RK1126B 能 ping 通 Ubuntu。
+- 按 `docs/hardware/rk1126b-flash-linux.md` 刷 Linux。（已完成）
+- 配 WiFi，确保 RK1126B 能接入 `RoboticLab` 局域网。（已完成，当前 DHCP 地址为 `192.168.10.100`）
+- 待 Ubuntu/HA 主机到位后，确认 RK1126B 能 ping 通 Ubuntu。
 - 复制 `rk1126b/` 目录到 RK1126B 的 `/opt/smartlab-rk1126b`，然后在该目录执行 `bash setup.sh`。
 - 配对蓝牙音响。
 - 先用板载麦克风跑通 Wyoming Satellite，再接 C930e 后改用 C930e 麦克风。
@@ -90,41 +91,46 @@ C930e 视频 -> RK1126B 人脸识别 -> HA webhook -> Piper TTS -> RK1126B -> �
 - C930e 麦克风识别距离满足门口使用。
 - 唤醒词和短命令可以稳定送到 HA。
 
-## 阶段 3：Zigbee 协调器到货
+## 阶段 3：WiFi 灯控节点设计和台架验证
 
-目标：先只接协调器，不接强电开关。
+目标：在 HA 主机到位前，先把灯光控制节点做成可独立测试的 WiFi 设备，后续由 HA 通过 MQTT 或 HTTP 接入。
 
 动作：
-- Zigbee USB 协调器插 Ubuntu。
-- 用 `/dev/serial/by-id/` 确认稳定串口路径。
-- 把 `docker-compose.yml` 中 Zigbee devices 映射打开，或直接在 HA host 模式下用 `/dev/serial/by-id/...` 配置 ZHA。
-- 在 HA 里添加 ZHA 集成。
+- 选择 ESP32/ESP8266 或其他 WiFi 开发板。
+- 开发板接入 `RoboticLab` WiFi。
+- 先提供本地 HTTP 接口：`/status`、`/light/on`、`/light/off`、`/light/toggle`。
+- 预留 MQTT 主题：`smartlab/lab_light/set` 和 `smartlab/lab_light/state`。
+- 低压台架上用 LED 或万用表验证 GPIO、继电器控制逻辑。
+- 强电控制必须使用隔离继电器/接触器，开发板 GPIO 只接低压控制侧。
 
 验收：
-- ZHA 集成正常初始化。
-- HA 能看到协调器设备。
+- 没有 HA 时，可通过 HTTP 控制灯控节点开/关。
+- 有 HA/MQTT 后，可映射为 `switch.lab_light`。
+- 断外网时，局域网内仍可控制。
 
 风险：
-- 不同协调器串口名不一样，不能硬编码示例路径，需要用实际 `by-id` 路径。
+- 墙盒里如果只有火线进和灯控线，没有零线，开发板不适合直接塞进墙盒取电。
+- 强电接线必须断电施工，并确认灯具端/接线盒/配电处是否有 L/N 和灯具火线输出。
+- 必须使用隔离 AC-DC 电源，不使用电容降压。
 
-## 阶段 4：Zigbee 开关到货
+## 阶段 4：HA 接入灯控节点
 
-目标：先桌面通电配对，再上墙。
+目标：保持 HA 自动化引用 `switch.lab_light`，底层实现由 WiFi 灯控节点提供。
 
 动作：
-- 灯光开关先临时供电配对，重命名实体为 `switch.lab_light`。
-- 门禁开关先临时供电配对，重命名实体为 `switch.lab_door_lock`。
-- 在 HA 手动点 `switch.lab_light` 和 `switch.lab_door_lock`，确认自动化实体名一致。
+- 如果使用 MQTT，将 WiFi 灯控节点配置为 MQTT switch，实体命名为 `switch.lab_light`。
+- 如果先使用 HTTP，由 HA REST command 或 template switch 接入。
+- 在 HA 手动点 `switch.lab_light`，确认开发板和继电器状态一致。
 - 门禁逻辑先只保留配置草案，不启用。审批通过后由 HA 实现 2 秒点动：`switch.turn_on -> delay 2s -> switch.turn_off`。
 
 验收：
-- HA 手动控制两个开关状态正常。
+- HA 手动控制 `switch.lab_light` 状态正常。
 - 语音“开灯/关灯”能控制 `switch.lab_light`。
 - 语音“开门”自动化默认关闭；审批通过后再启用并验证 2 秒点动。
 
 风险：
-- 灯光开关有无零线决定型号，安装前必须断电并确认接线。
-- 门禁墙上按钮可能是低压干接点，不一定能直接接普通 86 强电开关。上墙前必须确认原按钮两端电压和接线类型。
+- WiFi 灯控节点掉线时，HA 侧必须显示不可用或保持可诊断状态。
+- 门禁墙上按钮可能是低压干接点，不一定能直接接普通强电继电器。上墙前必须确认原按钮两端电压和接线类型。
 
 ## 阶段 5：人脸识别上线
 
@@ -149,8 +155,8 @@ C930e 视频 -> RK1126B 人脸识别 -> HA webhook -> Piper TTS -> RK1126B -> �
 动作：
 - Ubuntu 固定有线网络，RK1126B 固定 WiFi 地址或 DHCP 绑定。
 - C930e 固定在门口合适高度，避免逆光。
-- Zigbee 协调器用 USB 延长线远离电脑金属机箱和路由器。
-- 灯光和门禁开关上墙后逐项测试。
+- WiFi 灯控节点固定地址或 DHCP 绑定，安装在安全外壳内。
+- 灯光和门禁控制节点上墙后逐项测试。
 - 设置 Docker 和 systemd 服务开机自启。
 
 验收：
@@ -161,7 +167,8 @@ C930e 视频 -> RK1126B 人脸识别 -> HA webhook -> Piper TTS -> RK1126B -> �
 
 ## 当前需要优先确认的问题
 
-- 门禁墙上按钮到底是干接点、12V、24V 还是 220V。这个决定 Zigbee 门禁开关是否能直接替换，还是需要 Zigbee 干接点继电器模块。
-- RK1126B 的 Linux 发行版和包管理能力。它决定能否直接跑当前 Python 服务，还是要按 BSP 交叉编译/适配。
+- 灯具端或接线盒位置是否能提供 L/N 和灯具火线输出。这个决定 WiFi 灯控节点安装位置。
+- 门禁墙上按钮到底是干接点、12V、24V 还是 220V。这个决定是否使用干接点继电器模块。
+- RK1126B 是 Buildroot 2024.02，不是标准 Ubuntu/Debian；当前 `setup.sh` 的 `apt-get` 路径需要后续按 BSP/离线依赖适配。
 - C930e 接 RK1126B 后是否同时暴露视频和音频设备。
 - HA 里的 TTS 输出路径：Piper 生成语音后，需要通过 Wyoming Satellite/媒体播放器实际送到蓝牙音响。
