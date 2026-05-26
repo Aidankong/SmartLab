@@ -1,87 +1,58 @@
-# RK1126B 蓝牙音频配置
+# RK1126B Bluetooth Audio
 
-## 1. 配对蓝牙音响
+Current tested setup:
 
-```bash
-# 启动蓝牙控制台
+- Speaker: `LF02`
+- Bluetooth MAC: `5A:50:05:95:B5:A5`
+- PulseAudio sink: `bluez_sink.5A_50_05_95_B5_A5.a2dp_sink`
+- Microphone: Logitech C930e
+- PulseAudio source: `alsa_input.usb-046d_Logitech_Webcam_C930e_596B5C9E-02.analog-stereo`
+
+## Pair And Connect
+
+```sh
 bluetoothctl
-
-# 执行以下命令
 power on
 agent on
 default-agent
 scan on
-# 找到你的音响 MAC 地址后：
-pair XX:XX:XX:XX:XX:XX
-connect XX:XX:XX:XX:XX:XX
-trust XX:XX:XX:XX:XX:XX
-scan off
-exit
+pair 5A:50:05:95:B5:A5
+trust 5A:50:05:95:B5:A5
+quit
 ```
 
-## 2. 配置 PulseAudio 使用蓝牙
+On the current Buildroot image, `bluetoothctl connect` can return
+`UnknownMethod`. Use the helper instead:
 
-```bash
-# 确认蓝牙音响已连接
-pactl list sinks short
-
-# 设置蓝牙音响为默认输出
-pactl set-default-sink <bluez_sink_name>
-
-# 测试音频输出
-paplay /usr/share/sounds/alsa/Front_Center.wav
+```sh
+/opt/smartlab-voice/audio-init.sh
 ```
 
-## 3. 配置板载麦克风
+The helper calls BlueZ `ConnectProfile` for the Audio Sink profile and then sets
+PulseAudio defaults. It also defaults LF02 to `130%`, the C930e PulseAudio
+source to `110%`, and the C930e ALSA capture gain to `54`.
 
-```bash
-# 列出音频输入设备
-arecord -l
+## Test Playback
 
-# 测试录音（板载 MIC 通常是 hw:0,0 或 default）
-arecord -D hw:0,0 -r 16000 -c 1 -f S16_LE -t wav test.wav
-# 录几秒后 Ctrl+C 停止
-
-# 播放测试
-aplay test.wav
+```sh
+sox -n -r 48000 -c 2 -b 16 /tmp/lf02-test.wav synth 1.2 sine 880 vol 0.45
+paplay --device=bluez_sink.5A_50_05_95_B5_A5.a2dp_sink /tmp/lf02-test.wav
 ```
 
-## 4. 自动重连蓝牙音响
+For closed-loop verification, record while playing a tone and check for a 1 kHz
+peak in the C930e recording.
 
-```bash
-# 创建 systemd 服务开机自动连接
-sudo tee /etc/systemd/system/bt-speaker.service << 'EOF'
-[Unit]
-Description=Connect Bluetooth Speaker
-After=bluetooth.service
-Requires=bluetooth.service
+## Test Microphone
 
-[Service]
-Type=oneshot
-ExecStart=/usr/bin/bluetoothctl connect XX:XX:XX:XX:XX:XX
-RemainAfterExit=yes
-
-[Install]
-WantedBy=multi-user.target
-EOF
-
-# 替换 XX:XX:XX:XX:XX:XX 为你的音响 MAC
-sudo systemctl daemon-reload
-sudo systemctl enable bt-speaker.service
+```sh
+arecord -D plughw:1,0 -f S16_LE -r 16000 -c 1 -d 3 /tmp/c930e-mic.wav
+sox /tmp/c930e-mic.wav -n stat
+paplay --device=bluez_sink.5A_50_05_95_B5_A5.a2dp_sink /tmp/c930e-mic.wav
 ```
 
-## 5. 音频设备名称
+## Install Boot Helper
 
-配置 Wyoming Satellite 时需要用到：
-
-```bash
-# 查看输入设备（麦克风）
-pactl list sources short
-# 板载 MIC 通常是: alsa_input.platform-sound.xxx
-
-# 查看输出设备（音响）
-pactl list sinks short
-# 蓝牙音响通常是: bluez_output.XX_XX_XX_XX_XX_XX
+```sh
+cp /opt/smartlab-voice/S42smartlab-audio /etc/init.d/S42smartlab-audio
+chmod 755 /etc/init.d/S42smartlab-audio
 ```
-
-将设备名称填入 `wyoming-satellite/start.sh` 中的 MIC_DEVICE 和 SPEAKER_DEVICE。

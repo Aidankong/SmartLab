@@ -49,6 +49,9 @@ mkdir -p "${FACE_DIR}" "${VOICE_DIR}" "${FACE_DIR}/data/known_faces" "${FACE_DIR
 cp -a "${FACE_SRC}/." "${FACE_DIR}/"
 cp -a "${VOICE_SRC}/." "${VOICE_DIR}/"
 chmod +x "${VOICE_DIR}/start.sh"
+if [ -f "${VOICE_DIR}/audio-init.sh" ]; then
+    chmod +x "${VOICE_DIR}/audio-init.sh"
+fi
 
 echo "=== 3. 创建 Python 虚拟环境 ==="
 python3 -m venv "${VENV_DIR}"
@@ -67,6 +70,10 @@ if command -v systemctl >/dev/null 2>&1; then
     systemctl enable smartlab-face.service smartlab-voice.service
 else
     echo "未检测到 systemctl，跳过服务安装；可手动运行 ${FACE_DIR}/app.py 和 ${VOICE_DIR}/start.sh。"
+    if [ -d /etc/init.d ] && [ -f "${VOICE_DIR}/S42smartlab-audio" ]; then
+        cp "${VOICE_DIR}/S42smartlab-audio" /etc/init.d/S42smartlab-audio
+        chmod 755 /etc/init.d/S42smartlab-audio
+    fi
 fi
 
 echo "=== 6. 配置蓝牙音频提示 ==="

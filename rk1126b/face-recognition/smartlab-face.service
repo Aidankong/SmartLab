@@ -9,12 +9,14 @@ User=root
 WorkingDirectory=/opt/smartlab-face
 Environment=DATA_DIR=/opt/smartlab-face/data
 Environment=MODEL_DIR=/opt/smartlab-face/models
-Environment=CAMERA_DEVICE=0
-Environment=HA_WEBHOOK=http://192.168.1.100:8123/api/webhook/face_detected
+Environment=CAMERA_DEVICE=/dev/video52
+Environment=FACE_PORT=5000
+Environment=FACE_POLL=0
+Environment=HA_WEBHOOK=
 Environment=HA_TOKEN=
 Environment=POLL_INTERVAL=1.0
 Environment=SIMILARITY_THRESHOLD=0.45
-ExecStart=/opt/smartlab/bin/python /opt/smartlab-face/app.py
+ExecStart=/usr/bin/python3 /opt/smartlab-face/smartlab_face_node.py
 Restart=always
 RestartSec=10
 

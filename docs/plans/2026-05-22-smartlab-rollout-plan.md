@@ -7,15 +7,15 @@
 ## 当前硬件状态
 
 已到位：
-- 正点原子 RK1126B：已刷入 Buildroot 2024.02，串口可登录，已通过 `RoboticLab` WiFi 接入局域网；后续负责摄像头、麦克风、蓝牙音响、人脸识别和 Wyoming Satellite。
+- 正点原子 RK1126B：已刷入 Buildroot 2024.02，串口和 SSH 可登录，已通过 `RoboticLab` WiFi 接入局域网，固定地址为 `192.168.10.50`；当前已接入 C930e、LF02 蓝牙音响和人脸识别节点。
 - TR1800 路由器：已作为本地局域网使用，`RoboticLab` WiFi 可用。
 
 待就位：
 - Ubuntu/HA 主机：后续运行 Home Assistant、Whisper、Piper、openWakeWord、MQTT，并接入 `RoboticLab` 局域网。
-- 罗技 C930e：USB 摄像头，后续接 RK1126B；摄像头自带麦克风，优先作为语音输入。
+- 罗技 C930e：USB 摄像头，已接 RK1126B；视频设备为 `/dev/video52`，自带麦克风已作为语音输入测试通过。
 
 在路上：
-- 蓝牙音响：语音播报输出。
+- LF02 蓝牙音响：已和 RK1126B 配对、信任并连接，作为语音播报输出。
 - Zigbee USB 协调器：不再作为灯光主链路，可作为后续传感器或备用方案。
 - Zigbee HA 开关：不再作为灯光主控。
 
@@ -60,11 +60,11 @@ C930e 视频 -> RK1126B 人脸识别 -> HA webhook -> Piper TTS -> RK1126B -> �
 
 动作：
 - 按 `docs/hardware/rk1126b-flash-linux.md` 刷 Linux。（已完成）
-- 配 WiFi，确保 RK1126B 能接入 `RoboticLab` 局域网。（已完成，当前 DHCP 地址为 `192.168.10.100`）
+- 配 WiFi，确保 RK1126B 能接入 `RoboticLab` 局域网。（已完成，当前固定地址为 `192.168.10.50`）
 - 待 Ubuntu/HA 主机到位后，确认 RK1126B 能 ping 通 Ubuntu。
 - 复制 `rk1126b/` 目录到 RK1126B 的 `/opt/smartlab-rk1126b`，然后在该目录执行 `bash setup.sh`。
-- 配对蓝牙音响。
-- 先用板载麦克风跑通 Wyoming Satellite，再接 C930e 后改用 C930e 麦克风。
+- 配对蓝牙音响。（已完成，LF02 通过 BlueZ `ConnectProfile` 方式稳定连接）
+- 优先使用 C930e 麦克风，不再走板载麦克风作为默认输入。
 
 验收：
 - RK1126B 上能列出音频设备：`arecord -l`。
@@ -80,11 +80,11 @@ C930e 视频 -> RK1126B 人脸识别 -> HA webhook -> Piper TTS -> RK1126B -> �
 目标：确认 C930e 的视频和麦克风都能被 RK1126B 稳定识别。
 
 动作：
-- C930e 插 RK1126B USB。
-- 用 `v4l2-ctl --list-devices` 确认 `/dev/video*`。
-- 用 `arecord -l` 找到 C930e 麦克风设备名。
+- C930e 插 RK1126B USB。（已完成）
+- 用 `v4l2-ctl --list-devices` 确认 `/dev/video*`。（已完成，视频设备为 `/dev/video52`）
+- 用 `arecord -l` 找到 C930e 麦克风设备名。（已完成，ALSA 设备为 `plughw:1,0`）
 - 修改 `rk1126b/wyoming-satellite/start.sh` 的运行环境变量，固定 `MIC_DEVICE` 到 C930e，避免默认设备变化。
-- 用 OpenCV 或 `fswebcam` 抓一张图验证门口视角。
+- 用 OpenCV 抓图并完成在线人脸注册/识别验证。（已完成）
 
 验收：
 - 摄像头画面清晰，脸部占画面宽度建议不低于 120 像素。
@@ -137,10 +137,10 @@ C930e 视频 -> RK1126B 人脸识别 -> HA webhook -> Piper TTS -> RK1126B -> �
 目标：先做播报，不做自动开门。
 
 动作：
-- 在 RK1126B 上启动 `smartlab-face` 服务。
+- 在 RK1126B 上启动 `smartlab-face` 服务。（已完成，HTTP 端口为 `5000`）
 - 先用 OpenCV/Haar 回退验证摄像头轮询和 HA webhook。
-- 再接入 RKNN 模型做 NPU 加速。
-- 用 `tools/register_face.py` 注册成员，配置每个人的 `greeting`。
+- 已接入 OpenCV Zoo YuNet/SFace 模型；RKNN/NPU 加速保留为后续优化项。
+- 用 `POST /api/register` 注册成员，配置每个人的 `greeting`。
 - 陌生人照片保存在 RK1126B 的 `unknown_visitors`，后续用标注工具处理。
 
 验收：
@@ -170,5 +170,5 @@ C930e 视频 -> RK1126B 人脸识别 -> HA webhook -> Piper TTS -> RK1126B -> �
 - 灯具端或接线盒位置是否能提供 L/N 和灯具火线输出。这个决定 WiFi 灯控节点安装位置。
 - 门禁墙上按钮到底是干接点、12V、24V 还是 220V。这个决定是否使用干接点继电器模块。
 - RK1126B 是 Buildroot 2024.02，不是标准 Ubuntu/Debian；当前 `setup.sh` 的 `apt-get` 路径需要后续按 BSP/离线依赖适配。
-- C930e 接 RK1126B 后是否同时暴露视频和音频设备。
+- HA 主机尚未就位，完整语音闭环需要等 HA、Whisper、Piper、openWakeWord 和 MQTT 服务上线后验证。
 - HA 里的 TTS 输出路径：Piper 生成语音后，需要通过 Wyoming Satellite/媒体播放器实际送到蓝牙音响。
