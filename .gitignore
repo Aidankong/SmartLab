@@ -17,6 +17,10 @@ __pycache__/
 .env
 .claude/
 .tmp/
+serial-logs/
+diagnostics/
+*.serial.log
+smartlab-serial-*.json
 
 # Official vendor downloads/manual bundles
 【正点原子】*/

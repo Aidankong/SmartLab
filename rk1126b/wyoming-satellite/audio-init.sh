@@ -1,6 +1,11 @@
 #!/bin/sh
 set -u
 
+SMARTLAB_AUDIO_ENV="${SMARTLAB_AUDIO_ENV:-/etc/smartlab/audio.env}"
+if [ -f "$SMARTLAB_AUDIO_ENV" ]; then
+  . "$SMARTLAB_AUDIO_ENV"
+fi
+
 BT_MAC="${BT_MAC:-5A:50:05:95:B5:A5}"
 BT_OBJ="/org/bluez/hci0/dev_$(echo "$BT_MAC" | sed 's/:/_/g')"
 BT_SINK="bluez_sink.$(echo "$BT_MAC" | sed 's/:/_/g').a2dp_sink"

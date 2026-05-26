@@ -1,0 +1,71 @@
+import importlib.util
+import json
+import unittest
+from pathlib import Path
+from unittest import mock
+
+
+MODULE_PATH = Path(__file__).resolve().parents[1] / "smartlabctl.py"
+
+
+def load_module():
+    spec = importlib.util.spec_from_file_location("smartlabctl", MODULE_PATH)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+class SmartLabCtlTests(unittest.TestCase):
+    def setUp(self):
+        self.mod = load_module()
+
+    def test_sanitize_masks_nested_secrets(self):
+        payload = {
+            "wifi": {"ssid": "RoboticLab", "password": "test-password", "psk": "secret"},
+            "token": "abc123",
+            "items": [{"HA_TOKEN": "hidden"}],
+        }
+
+        sanitized = self.mod.sanitize(payload)
+
+        encoded = json.dumps(sanitized, ensure_ascii=False)
+        self.assertNotIn("test-password", encoded)
+        self.assertNotIn("secret", encoded)
+        self.assertNotIn("abc123", encoded)
+        self.assertEqual(sanitized["wifi"]["ssid"], "RoboticLab")
+        self.assertEqual(sanitized["wifi"]["password"], "***")
+
+    def test_build_wpa_supplicant_config_escapes_values(self):
+        config = self.mod.build_wpa_supplicant_config('Lab"Net', r"pa\ss")
+
+        self.assertIn('ssid="Lab\\"Net"', config)
+        self.assertIn('psk="pa\\\\ss"', config)
+        self.assertIn("ctrl_interface=/var/run/wpa_supplicant", config)
+
+    def test_parse_wifi_config_never_returns_password(self):
+        config = '''
+ctrl_interface=/var/run/wpa_supplicant
+network={
+    ssid="RoboticLab"
+    psk="test-password"
+}
+'''
+
+        parsed = self.mod.parse_wifi_config(config)
+
+        self.assertEqual(parsed["ssid"], "RoboticLab")
+        self.assertNotIn("password", parsed)
+        self.assertNotIn("psk", parsed)
+        self.assertNotIn("test-password", json.dumps(parsed))
+
+    def test_face_service_running_when_health_endpoint_is_ok(self):
+        with mock.patch.object(self.mod, "process_running", return_value=False), mock.patch.object(
+            self.mod, "face_health", return_value={"ok": True}
+        ), mock.patch.object(self.mod, "tail_file", return_value=""):
+            status = self.mod.service_status_one("face")
+
+        self.assertTrue(status["running"])
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -16,6 +16,7 @@
 - WiFi 灯控节点设计：`docs/hardware/wifi-light-switch-node.md`
 - RK1126B 人脸节点：`rk1126b/face-recognition/README.md`
 - RK1126B 蓝牙音频：`rk1126b/bluetooth-audio/README.md`
+- RK1126B 串口应急维护/上位机：`docs/hardware/rk1126b-serial-maintenance.md`
 - Zigbee/ZHA 接入：`docs/hardware/zigbee-zha-setup.md`
 - RK1126B 刷机：`docs/hardware/rk1126b-flash-linux.md`
 - Roboflow Supervision 评估：`docs/plans/2026-05-22-supervision-evaluation.md`

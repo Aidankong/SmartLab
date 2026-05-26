@@ -1,0 +1,124 @@
+# RK1126B 串口应急维护
+
+当 RK1126B 的 WiFi、SSH 或 HA 链路不可用时，可以用 USB-TTL 串口进入板端 shell，再通过 SmartLab 串口维护上位机查看状态、修改 WiFi、重启模块和导出诊断。
+
+## 接线和串口参数
+
+- 串口：RK1126B 调试串口
+- 默认端口：`COM7`
+- 波特率：`1500000`
+- 登录方式：先在串口控制台登录到 root shell，再运行 PC 端工具
+
+PC 端工具不保存 root 密码。如果串口停在 `login:`，先用 MobaXterm 或其他串口终端登录一次。
+
+## 安装 PC 依赖
+
+```powershell
+python -m pip install -r tools\requirements.txt
+```
+
+## 图形上位机
+
+推荐现场优先使用图形上位机：
+
+```powershell
+python tools\smartlab_serial_gui.py --port COM7 --baud 1500000
+```
+
+如果蓝牙重连或诊断命令比较慢，可以加长等待时间：
+
+```powershell
+python tools\smartlab_serial_gui.py --port COM7 --baud 1500000 --command-timeout 60
+```
+
+界面包含：
+
+- 连接：设置 COM 口和波特率，连接/断开串口。
+- 状态：读取完整状态、WiFi 状态和服务状态。
+- WiFi：写入 SSID、隐藏密码、固定 IP、网关、DNS，并可重启 WiFi。
+- 服务：查看或重启 `audio`、`face`、`voice`、`all`。
+- 参数：调整 LF02 音量、C930e 麦克风音量、采集增益、人脸阈值和轮询开关。
+- 诊断：一键读取 `diag` JSON，复制给开发侧排查。
+
+上位机不保存 WiFi 密码。密码只通过当前串口会话发送到板端。
+
+## 命令行兜底
+
+查看板端状态：
+
+```powershell
+python tools\smartlab_serial_console.py --port COM7 --baud 1500000 status
+```
+
+进入菜单：
+
+```powershell
+python tools\smartlab_serial_console.py --port COM7 --baud 1500000 menu
+```
+
+查看 WiFi：
+
+```powershell
+python tools\smartlab_serial_console.py --port COM7 --baud 1500000 wifi-show
+```
+
+修改 WiFi。密码会隐藏输入，不会写入本仓库或本机日志：
+
+```powershell
+python tools\smartlab_serial_console.py --port COM7 --baud 1500000 wifi-set --ssid RoboticLab --ip 192.168.10.50/24 --gateway 192.168.10.1 --dns 192.168.10.1
+```
+
+重启 WiFi：
+
+```powershell
+python tools\smartlab_serial_console.py --port COM7 --baud 1500000 wifi-restart
+```
+
+重启音频：
+
+```powershell
+python tools\smartlab_serial_console.py --port COM7 --baud 1500000 service restart audio
+```
+
+重启人脸服务：
+
+```powershell
+python tools\smartlab_serial_console.py --port COM7 --baud 1500000 service restart face
+```
+
+## 板端命令
+
+串口登录板端后也可以直接运行：
+
+```sh
+smartlabctl status --json
+smartlabctl wifi show --json
+smartlabctl wifi set --ssid RoboticLab --password '你的密码' --ip 192.168.10.50/24 --gateway 192.168.10.1 --dns 192.168.10.1 --json
+smartlabctl wifi restart --json
+smartlabctl service status all --json
+smartlabctl service restart audio --json
+smartlabctl audio set --sink-volume 130% --mic-volume 110% --capture 54 --json
+smartlabctl face set --threshold 0.45 --poll 0 --json
+smartlabctl diag --json
+```
+
+所有 `--json` 输出都是单个 JSON 对象。输出会脱敏 `password`、`psk`、`token` 等字段。
+
+## 故障恢复流程
+
+1. 串口登录 RK1126B。
+2. 在 PC 上运行 `status`，确认 WiFi、C930e、LF02、人脸服务和系统资源状态。
+3. 如果 WiFi 错误，运行 `wifi-set` 写入新的 SSID、密码、固定 IP 和网关。
+4. 运行 `wifi-restart`，等待输出里出现新的 IP。
+5. 在 PC 上 ping `192.168.10.50`，确认恢复后再使用 SSH。
+6. 如果只是音箱或人脸服务异常，优先使用 `service restart audio` 或 `service restart face`。
+
+## 文件位置
+
+- 板端命令：`/usr/local/bin/smartlabctl`
+- WiFi 配置：`/etc/wpa_supplicant.conf`
+- WiFi 启动脚本：`/etc/init.d/S41smartlab-wifi`
+- 音频参数：`/etc/smartlab/audio.env`
+- 人脸参数：`/etc/smartlab/face.env`
+- 音频日志：`/tmp/smartlab-audio-init.log`
+- 人脸日志：`/tmp/smartlab-face.log`

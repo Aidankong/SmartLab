@@ -1,0 +1,76 @@
+import importlib.util
+import unittest
+from pathlib import Path
+
+
+MODULE_PATH = Path(__file__).resolve().parents[1] / "smartlab_serial_gui.py"
+
+
+def load_module():
+    spec = importlib.util.spec_from_file_location("smartlab_serial_gui", MODULE_PATH)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+class SerialGuiTests(unittest.TestCase):
+    def setUp(self):
+        self.mod = load_module()
+
+    def test_build_wifi_set_parts_omits_empty_optional_fields(self):
+        parts = self.mod.build_wifi_set_parts(
+            ssid="RoboticLab",
+            password="hidden",
+            ip="192.168.10.50/24",
+            gateway="",
+            dns="192.168.10.1",
+        )
+
+        self.assertEqual(
+            parts,
+            [
+                "wifi",
+                "set",
+                "--ssid",
+                "RoboticLab",
+                "--password",
+                "hidden",
+                "--ip",
+                "192.168.10.50/24",
+                "--dns",
+                "192.168.10.1",
+            ],
+        )
+
+    def test_build_audio_set_parts_includes_capture_zero(self):
+        parts = self.mod.build_audio_set_parts("130%", "", 0)
+
+        self.assertEqual(parts, ["audio", "set", "--sink-volume", "130%", "--capture", "0"])
+
+    def test_summarize_status_includes_core_modules(self):
+        summary = self.mod.summarize_status(
+            {
+                "wifi": {"ssid": "RoboticLab", "ip": "192.168.10.50/24", "gateway": "192.168.10.1"},
+                "services": {
+                    "face": {"running": True},
+                    "audio": {"audio_init": True},
+                    "voice": {"running": False},
+                },
+                "system": {"loadavg": "0.01 0.02 0.03"},
+            }
+        )
+
+        self.assertIn("RoboticLab", summary)
+        self.assertIn("192.168.10.50/24", summary)
+        self.assertIn("face: running", summary)
+        self.assertIn("voice: stopped", summary)
+
+    def test_redact_command_parts_masks_password_argument(self):
+        text = self.mod.redact_command_parts(["wifi", "set", "--ssid", "RoboticLab", "--password", "hidden"])
+
+        self.assertIn("--password ***", text)
+        self.assertNotIn("hidden", text)
+
+
+if __name__ == "__main__":
+    unittest.main()
