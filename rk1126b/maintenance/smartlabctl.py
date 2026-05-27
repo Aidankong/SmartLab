@@ -7,6 +7,7 @@ serial console.
 """
 
 import argparse
+import base64
 import json
 import os
 import re
@@ -17,6 +18,7 @@ import subprocess
 import sys
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from pathlib import Path
 
@@ -33,8 +35,10 @@ AUDIO_INIT = VOICE_DIR / "audio-init.sh"
 VOICE_BRIDGE = VOICE_DIR / "smartlab_mqtt_audio_bridge.py"
 FACE_LOG = Path("/tmp/smartlab-face.log")
 VOICE_LOG = Path("/tmp/smartlab-voice.log")
+FACE_API_BASE = os.environ.get("FACE_API_BASE", "http://127.0.0.1:5000")
 
 SECRET_KEYS = {"password", "passwd", "psk", "token", "ha_token", "authorization", "secret"}
+FACE_ANNOTATION_ACTIONS = {"assign_existing", "create_person", "reassign", "keep_unknown", "delete_event"}
 
 
 class CommandResult:
@@ -502,6 +506,85 @@ def face_set(args):
     return {"ok": restart.ok, "face": env, "restart": restart.as_dict()}
 
 
+def face_api_url(path, query=None):
+    base = FACE_API_BASE.rstrip("/")
+    url = base + path
+    if query:
+        url += "?" + urllib.parse.urlencode(query)
+    return url
+
+
+def face_api_json(path, method="GET", payload=None, query=None, timeout=10):
+    data = None
+    headers = {"Accept": "application/json"}
+    if payload is not None:
+        data = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+        headers["Content-Type"] = "application/json"
+    request = urllib.request.Request(face_api_url(path, query=query), data=data, headers=headers, method=method)
+    try:
+        with urllib.request.urlopen(request, timeout=timeout) as response:
+            body = response.read().decode("utf-8", errors="replace")
+            return json.loads(body) if body else {"ok": True}
+    except (OSError, urllib.error.URLError, TimeoutError, json.JSONDecodeError):
+        return {"ok": False, "error": "face api unavailable"}
+
+
+def face_api_bytes(path, timeout=10):
+    request = urllib.request.Request(face_api_url(path), headers={"Accept": "image/jpeg"}, method="GET")
+    try:
+        with urllib.request.urlopen(request, timeout=timeout) as response:
+            content_type = response.headers.get("Content-Type", "application/octet-stream")
+            return True, content_type, response.read()
+    except (OSError, urllib.error.URLError, TimeoutError):
+        return False, "", b""
+
+
+def face_events(args):
+    return face_api_json("/api/faces/events", query={"status": args.status, "limit": str(args.limit)})
+
+
+def face_people(_args):
+    return face_api_json("/api/faces/people")
+
+
+def face_thumb(args):
+    ok, content_type, body = face_api_bytes(f"/api/faces/events/{urllib.parse.quote(args.event_id)}/thumb")
+    if not ok:
+        return {"ok": False, "error": "face api unavailable", "event_id": args.event_id}
+    return {"ok": True, "event_id": args.event_id, "mime": content_type, "image_base64": base64.b64encode(body).decode("ascii")}
+
+
+def annotation_item_from_args(args):
+    item = {"event_id": args.event_id, "action": args.action}
+    if getattr(args, "person", ""):
+        item["person"] = args.person
+    if getattr(args, "greeting", ""):
+        item["greeting"] = args.greeting
+    return item
+
+
+def face_annotate(args):
+    return face_api_json("/api/faces/annotations/apply", method="POST", payload={"items": [annotation_item_from_args(args)]})
+
+
+def face_apply(args):
+    if args.items_json:
+        try:
+            items = json.loads(args.items_json)
+        except json.JSONDecodeError as exc:
+            return {"ok": False, "error": str(exc)}
+    else:
+        items = []
+    if not isinstance(items, list):
+        return {"ok": False, "error": "items-json must decode to a list"}
+    return face_api_json("/api/faces/annotations/apply", method="POST", payload={"items": items})
+
+
+def face_reload(_args):
+    restart = restart_service_one("face")
+    return {"ok": restart.ok, "restart": restart.as_dict(), "services": service_status("face")["services"]}
+
+
 def list_video_devices():
     if command_exists("v4l2-ctl"):
         result = run_command(["v4l2-ctl", "--list-devices"])
@@ -627,6 +710,26 @@ def build_parser():
     face_set_parser.add_argument("--ha-webhook")
     face_set_parser.add_argument("--ha-token")
     add_json_flag(face_set_parser)
+    face_events_parser = face_sub.add_parser("events")
+    face_events_parser.add_argument("--status", choices=["all", "known", "unknown", "corrected", "ignored", "deleted"], default="all")
+    face_events_parser.add_argument("--limit", type=int, default=20)
+    add_json_flag(face_events_parser)
+    face_people_parser = face_sub.add_parser("people")
+    add_json_flag(face_people_parser)
+    face_thumb_parser = face_sub.add_parser("thumb")
+    face_thumb_parser.add_argument("--event-id", required=True)
+    add_json_flag(face_thumb_parser)
+    face_annotate_parser = face_sub.add_parser("annotate")
+    face_annotate_parser.add_argument("--event-id", required=True)
+    face_annotate_parser.add_argument("--action", choices=sorted(FACE_ANNOTATION_ACTIONS), required=True)
+    face_annotate_parser.add_argument("--person", default="")
+    face_annotate_parser.add_argument("--greeting", default="")
+    add_json_flag(face_annotate_parser)
+    face_apply_parser = face_sub.add_parser("apply")
+    face_apply_parser.add_argument("--items-json", default="")
+    add_json_flag(face_apply_parser)
+    face_reload_parser = face_sub.add_parser("reload")
+    add_json_flag(face_reload_parser)
 
     return parser
 
@@ -650,8 +753,21 @@ def dispatch(args):
             return service_restart(args.module)
     if args.command == "audio" and args.audio_command == "set":
         return audio_set(args)
-    if args.command == "face" and args.face_command == "set":
-        return face_set(args)
+    if args.command == "face":
+        if args.face_command == "set":
+            return face_set(args)
+        if args.face_command == "events":
+            return face_events(args)
+        if args.face_command == "people":
+            return face_people(args)
+        if args.face_command == "thumb":
+            return face_thumb(args)
+        if args.face_command == "annotate":
+            return face_annotate(args)
+        if args.face_command == "apply":
+            return face_apply(args)
+        if args.face_command == "reload":
+            return face_reload(args)
     return {"ok": False, "error": "unsupported command"}
 
 

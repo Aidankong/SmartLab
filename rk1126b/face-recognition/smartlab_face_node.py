@@ -12,12 +12,14 @@ import json
 import logging
 import os
 import re
+import shutil
 import sys
 import threading
 import time
 import urllib.error
 import urllib.parse
 import urllib.request
+import uuid
 import warnings
 from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -109,45 +111,118 @@ class FaceStore:
         self.known_dir = self.data_dir / "known_faces"
         self.meta_path = self.known_dir / "faces_meta.json"
         self.threshold = float(threshold)
+        self.meta = {"schema_version": 2, "people": {}}
         self.known = {}
         self.load()
 
     def load(self):
         self.known = {}
+        self.meta = {"schema_version": 2, "people": {}}
         if not self.meta_path.exists():
             return
 
         with self.meta_path.open("r", encoding="utf-8") as f:
             meta = json.load(f)
 
+        if isinstance(meta, dict) and meta.get("schema_version") == 2:
+            self.meta = {"schema_version": 2, "people": meta.get("people", {})}
+            for name, info in self.meta["people"].items():
+                samples = []
+                for sample in info.get("samples", []):
+                    emb_path = Path(sample.get("embedding_file", ""))
+                    if not emb_path.exists():
+                        continue
+                    loaded = dict(sample)
+                    loaded["embedding"] = normalize_embedding(np.load(emb_path))
+                    samples.append(loaded)
+                if samples:
+                    self.known[name] = {
+                        "samples": samples,
+                        "greeting": info.get("greeting", ""),
+                        "updated_at": info.get("updated_at", ""),
+                    }
+            return
+
+        # Legacy format: {"name": {"embedding_file": "...", "greeting": "..."}}
+        people = {}
         for name, info in meta.items():
-            emb_path = Path(info["embedding_file"])
-            if emb_path.exists():
-                self.known[name] = {
-                    "embedding": normalize_embedding(np.load(emb_path)),
-                    "greeting": info.get("greeting", ""),
-                }
+            emb_path = Path(info.get("embedding_file", ""))
+            if not emb_path.exists():
+                continue
+            sample_id = safe_name(name)
+            sample = {
+                "sample_id": sample_id,
+                "embedding_file": str(emb_path),
+                "image_file": info.get("image_file", ""),
+                "created_at": info.get("registered_at", ""),
+                "embedding": normalize_embedding(np.load(emb_path)),
+            }
+            people[name] = {
+                "display_name": name,
+                "greeting": info.get("greeting", ""),
+                "samples": [{k: v for k, v in sample.items() if k != "embedding"}],
+                "updated_at": info.get("registered_at", ""),
+            }
+            self.known[name] = {
+                "samples": [sample],
+                "greeting": info.get("greeting", ""),
+                "updated_at": info.get("registered_at", ""),
+            }
+        self.meta = {"schema_version": 2, "people": people}
+
+    def save_meta(self):
+        self.known_dir.mkdir(parents=True, exist_ok=True)
+        with self.meta_path.open("w", encoding="utf-8") as f:
+            json.dump(self.meta, f, ensure_ascii=False, indent=2)
 
     def add(self, name, embedding, greeting=""):
+        return self.add_sample(name, embedding, greeting)
+
+    def add_sample(self, name, embedding, greeting="", image_path=None, sample_id=None):
         self.known_dir.mkdir(parents=True, exist_ok=True)
+        person_dir = self.known_dir / "people" / safe_name(name)
+        sample_dir = person_dir / "samples"
+        sample_dir.mkdir(parents=True, exist_ok=True)
+
+        sample_id = sample_id or new_event_id()
         normalized = normalize_embedding(embedding)
-        emb_path = self.known_dir / f"{safe_name(name)}.npy"
+        emb_path = sample_dir / f"{safe_name(sample_id)}.npy"
         np.save(emb_path, normalized)
 
-        meta = {}
-        if self.meta_path.exists():
-            with self.meta_path.open("r", encoding="utf-8") as f:
-                meta = json.load(f)
+        image_file = ""
+        if image_path:
+            src = Path(image_path)
+            if src.exists():
+                suffix = src.suffix or ".jpg"
+                dst = sample_dir / f"{safe_name(sample_id)}{suffix}"
+                shutil.copyfile(src, dst)
+                image_file = str(dst)
 
-        meta[name] = {
+        now = datetime.now().isoformat(timespec="seconds")
+        sample_meta = {
+            "sample_id": sample_id,
             "embedding_file": str(emb_path),
-            "greeting": greeting,
-            "registered_at": datetime.now().isoformat(timespec="seconds"),
+            "image_file": image_file,
+            "created_at": now,
         }
-        with self.meta_path.open("w", encoding="utf-8") as f:
-            json.dump(meta, f, ensure_ascii=False, indent=2)
 
-        self.known[name] = {"embedding": normalized, "greeting": greeting}
+        people = self.meta.setdefault("people", {})
+        info = people.setdefault(name, {"display_name": name, "greeting": "", "samples": []})
+        info["display_name"] = name
+        if greeting:
+            info["greeting"] = greeting
+        info.setdefault("greeting", "")
+        info.setdefault("samples", []).append(sample_meta)
+        info["updated_at"] = now
+        self.save_meta()
+
+        loaded_sample = dict(sample_meta)
+        loaded_sample["embedding"] = normalized
+        person = self.known.setdefault(name, {"samples": [], "greeting": info.get("greeting", ""), "updated_at": now})
+        person["samples"].append(loaded_sample)
+        person["greeting"] = info.get("greeting", "")
+        person["updated_at"] = now
+        return sample_meta
 
     def match(self, embedding):
         best_name = None
@@ -155,10 +230,11 @@ class FaceStore:
         normalized = normalize_embedding(embedding)
 
         for name, info in self.known.items():
-            score = cosine_similarity(normalized, info["embedding"])
-            if score > best_score:
-                best_name = name
-                best_score = score
+            for sample in info.get("samples", []):
+                score = cosine_similarity(normalized, sample["embedding"])
+                if score > best_score:
+                    best_name = name
+                    best_score = score
 
         if best_name and best_score >= self.threshold:
             return {
@@ -174,6 +250,19 @@ class FaceStore:
             "greeting": "",
             "is_known": False,
         }
+
+    def people_summary(self):
+        summary = []
+        for name, info in sorted(self.known.items()):
+            summary.append(
+                {
+                    "name": name,
+                    "sample_count": len(info.get("samples", [])),
+                    "greeting": info.get("greeting", ""),
+                    "updated_at": info.get("updated_at", ""),
+                }
+            )
+        return summary
 
 
 class FaceDetector:
@@ -365,6 +454,217 @@ def crop_face(image, box):
     return image[y1:y2, x1:x2]
 
 
+def new_event_id():
+    stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+    return f"{stamp}_{uuid.uuid4().hex[:8]}"
+
+
+def face_quality(image, box):
+    x1, y1, x2, y2 = [int(v) for v in box]
+    quality = {
+        "face_width": max(0, x2 - x1),
+        "face_height": max(0, y2 - y1),
+        "blur_score": None,
+        "brightness": None,
+    }
+    if image is None or cv2 is None:
+        return quality
+    crop = crop_face(image, box)
+    if crop.size == 0:
+        return quality
+    gray = cv2.cvtColor(crop, cv2.COLOR_BGR2GRAY) if crop.ndim == 3 else crop
+    quality["blur_score"] = float(cv2.Laplacian(gray, cv2.CV_64F).var())
+    quality["brightness"] = float(gray.mean())
+    return quality
+
+
+class FaceEventStore:
+    def __init__(self, data_dir, max_events=500):
+        self.data_dir = Path(data_dir)
+        self.event_dir = self.data_dir / "face_events"
+        self.events_path = self.event_dir / "events.jsonl"
+        self.crops_dir = self.event_dir / "crops"
+        self.thumbs_dir = self.event_dir / "thumbs"
+        self.embeddings_dir = self.event_dir / "embeddings"
+        self.max_events = int(max_events)
+
+    def ensure_dirs(self):
+        self.crops_dir.mkdir(parents=True, exist_ok=True)
+        self.thumbs_dir.mkdir(parents=True, exist_ok=True)
+        self.embeddings_dir.mkdir(parents=True, exist_ok=True)
+
+    def read_events(self):
+        if not self.events_path.exists():
+            return []
+        events = []
+        with self.events_path.open("r", encoding="utf-8") as f:
+            for line in f:
+                line = line.strip()
+                if not line:
+                    continue
+                try:
+                    events.append(json.loads(line))
+                except json.JSONDecodeError:
+                    LOG.warning("Skipping malformed face event line")
+        return events
+
+    def write_events(self, events):
+        self.event_dir.mkdir(parents=True, exist_ok=True)
+        with self.events_path.open("w", encoding="utf-8") as f:
+            for event in events[-self.max_events :]:
+                f.write(json.dumps(event, ensure_ascii=False, sort_keys=True) + "\n")
+
+    def add_event(self, image, face, embedding, match, source="poller", event_id=None):
+        self.ensure_dirs()
+        event_id = event_id or new_event_id()
+        timestamp = datetime.now().isoformat(timespec="seconds")
+        embedding_file = self.embeddings_dir / f"{safe_name(event_id)}.npy"
+        np.save(embedding_file, normalize_embedding(embedding))
+
+        crop_path = ""
+        thumb_path = ""
+        if image is not None and cv2 is not None:
+            crop = crop_face(image, face["box"])
+            if crop.size:
+                crop_path = str(self.crops_dir / f"{safe_name(event_id)}.jpg")
+                thumb_path = str(self.thumbs_dir / f"{safe_name(event_id)}.jpg")
+                cv2.imwrite(crop_path, crop)
+                thumb = cv2.resize(crop, (160, 160))
+                cv2.imwrite(thumb_path, thumb)
+
+        classification = "known" if match.get("is_known") else "unknown"
+        event = {
+            "event_id": event_id,
+            "timestamp": timestamp,
+            "classification": classification,
+            "name": match.get("name", "unknown"),
+            "confidence": float(match.get("confidence", -1.0)),
+            "detector_confidence": float(face.get("confidence", 0.0)),
+            "box": [int(v) for v in face.get("box", [])],
+            "crop_path": crop_path,
+            "thumb_path": thumb_path,
+            "embedding_file": str(embedding_file),
+            "quality": face_quality(image, face.get("box", [0, 0, 0, 0])),
+            "source": source,
+        }
+        events = self.read_events()
+        events.append(event)
+        self.write_events(events)
+        return event
+
+    def list_events(self, status="all", limit=50):
+        events = list(reversed(self.read_events()))
+        if status and status != "all":
+            events = [event for event in events if event.get("classification") == status]
+        return events[: int(limit)]
+
+    def get_event(self, event_id):
+        for event in self.read_events():
+            if event.get("event_id") == event_id:
+                return event
+        return None
+
+    def update_event(self, event_id, updates):
+        events = self.read_events()
+        updated = None
+        for event in events:
+            if event.get("event_id") == event_id:
+                event.update(updates)
+                updated = event
+                break
+        if updated is not None:
+            self.write_events(events)
+        return updated
+
+
+def save_face_event(data_dir, image, face, embedding, match, source="poller"):
+    return FaceEventStore(data_dir).add_event(image, face, embedding, match, source=source)
+
+
+def apply_face_annotations(event_store, face_store, items):
+    results = []
+    for item in items:
+        event_id = str(item.get("event_id", "")).strip()
+        action = str(item.get("action", "")).strip()
+        event = event_store.get_event(event_id)
+        if not event:
+            results.append({"event_id": event_id, "action": action, "status": "failed", "error": "event not found"})
+            continue
+
+        if action in {"assign_existing", "create_person", "reassign"}:
+            person = str(item.get("person", "")).strip()
+            if not person:
+                results.append({"event_id": event_id, "action": action, "status": "failed", "error": "missing person"})
+                continue
+            embedding_file = Path(event.get("embedding_file", ""))
+            if not embedding_file.exists():
+                results.append({"event_id": event_id, "action": action, "status": "failed", "error": "embedding not found"})
+                continue
+            face_store.add_sample(
+                person,
+                np.load(embedding_file),
+                item.get("greeting", ""),
+                image_path=event.get("crop_path") or None,
+                sample_id=event_id,
+            )
+            event_store.update_event(
+                event_id,
+                {
+                    "classification": "corrected",
+                    "name": person,
+                    "annotated_at": datetime.now().isoformat(timespec="seconds"),
+                    "annotation_action": action,
+                },
+            )
+            results.append({"event_id": event_id, "action": action, "status": "applied", "person": person})
+            continue
+
+        if action == "keep_unknown":
+            event_store.update_event(
+                event_id,
+                {
+                    "classification": "ignored",
+                    "annotated_at": datetime.now().isoformat(timespec="seconds"),
+                    "annotation_action": action,
+                },
+            )
+            results.append({"event_id": event_id, "action": action, "status": "applied"})
+            continue
+
+        if action == "delete_event":
+            event_store.update_event(
+                event_id,
+                {
+                    "classification": "deleted",
+                    "annotated_at": datetime.now().isoformat(timespec="seconds"),
+                    "annotation_action": action,
+                },
+            )
+            results.append({"event_id": event_id, "action": action, "status": "applied"})
+            continue
+
+        results.append({"event_id": event_id, "action": action, "status": "failed", "error": "unsupported action"})
+    return {"ok": all(item["status"] == "applied" for item in results), "results": results}
+
+
+def preview_face_annotations(event_store, items):
+    allowed = {"assign_existing", "create_person", "reassign", "keep_unknown", "delete_event"}
+    needs_person = {"assign_existing", "create_person", "reassign"}
+    results = []
+    for item in items:
+        event_id = str(item.get("event_id", "")).strip()
+        action = str(item.get("action", "")).strip()
+        error = ""
+        if action not in allowed:
+            error = "unsupported action"
+        elif not event_id or event_store.get_event(event_id) is None:
+            error = "event not found"
+        elif action in needs_person and not str(item.get("person", "")).strip():
+            error = "missing person"
+        results.append({"event_id": event_id, "action": action, "ok": not error, "error": error})
+    return {"ok": all(item["ok"] for item in results), "items": results}
+
+
 def save_unknown_face(data_dir, image, face):
     unknown_dir = Path(data_dir) / "unknown_visitors"
     unknown_dir.mkdir(parents=True, exist_ok=True)
@@ -378,10 +678,15 @@ def save_unknown_face(data_dir, image, face):
 def recognize_image(image, detector, recognizer, store, data_dir):
     faces = detector.detect(image)
     results = []
+    event_store = FaceEventStore(data_dir)
     for face in faces:
-        match = store.match(recognizer.extract(image, face))
+        embedding = recognizer.extract(image, face)
+        match = store.match(embedding)
         match["box"] = face["box"]
         match["detector_confidence"] = face.get("confidence", 0.0)
+        event = event_store.add_event(image, face, embedding, match)
+        match["event_id"] = event["event_id"]
+        match["thumb_path"] = event.get("thumb_path", "")
         if not match["is_known"]:
             match["photo_saved"] = save_unknown_face(data_dir, image, face)
         results.append(match)
@@ -449,6 +754,8 @@ def parse_image_upload(headers, body):
 
 
 def make_handler(camera, detector, recognizer, store, data_dir):
+    event_store = FaceEventStore(data_dir)
+
     class SmartLabFaceHandler(BaseHTTPRequestHandler):
         server_version = "SmartLabFaceNode/0.1"
 
@@ -466,14 +773,33 @@ def make_handler(camera, detector, recognizer, store, data_dir):
         def send_error_json(self, status, message):
             self.send_json({"error": message}, status=status)
 
+        def send_file(self, path, content_type):
+            file_path = Path(path)
+            if not path or not file_path.exists():
+                self.send_error_json(404, "image not found")
+                return
+            body = file_path.read_bytes()
+            self.send_response(200)
+            self.send_header("Content-Type", content_type)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
         def do_GET(self):
             parsed = urllib.parse.urlparse(self.path)
             if parsed.path == "/api/health":
+                events = event_store.read_events()
+                people = store.people_summary()
                 self.send_json(
                     {
                         "status": "ok",
                         "camera_device": str(camera.device),
                         "known_faces": len(store.known),
+                        "known_people": len(people),
+                        "known_samples": sum(person.get("sample_count", 0) for person in people),
+                        "events_total": len(events),
+                        "unknown_events": sum(1 for event in events if event.get("classification") == "unknown"),
+                        "face_db_schema_version": 2,
                         "detector": {
                             "backend": detector.backend,
                             "available": detector.available,
@@ -484,6 +810,29 @@ def make_handler(camera, detector, recognizer, store, data_dir):
                         "recognizer_model": str(recognizer.model_path) if recognizer.model_path else None,
                     }
                 )
+                return
+
+            if parsed.path == "/api/faces/events":
+                query = urllib.parse.parse_qs(parsed.query)
+                status = query.get("status", ["all"])[0]
+                try:
+                    limit = int(query.get("limit", ["50"])[0])
+                except ValueError:
+                    limit = 50
+                self.send_json({"ok": True, "events": event_store.list_events(status=status, limit=limit)})
+                return
+
+            if parsed.path == "/api/faces/people":
+                self.send_json({"ok": True, "people": store.people_summary()})
+                return
+
+            match = re.fullmatch(r"/api/faces/events/([^/]+)/(thumb|image)", parsed.path)
+            if match:
+                event_id = urllib.parse.unquote(match.group(1))
+                image_kind = match.group(2)
+                event = event_store.get_event(event_id)
+                path_key = "thumb_path" if image_kind == "thumb" else "crop_path"
+                self.send_file(event.get(path_key, "") if event else "", "image/jpeg")
                 return
 
             if parsed.path == "/api/snapshot":
@@ -506,6 +855,20 @@ def make_handler(camera, detector, recognizer, store, data_dir):
             parsed = urllib.parse.urlparse(self.path)
             length = int(self.headers.get("Content-Length", "0"))
             body = self.rfile.read(length)
+
+            if parsed.path in {"/api/faces/annotations/preview", "/api/faces/annotations/apply"}:
+                try:
+                    payload = json.loads(body.decode("utf-8") or "{}")
+                    items = payload.get("items", [])
+                    if not isinstance(items, list):
+                        raise ValueError("items must be a list")
+                    if parsed.path.endswith("/preview"):
+                        self.send_json(preview_face_annotations(event_store, items))
+                    else:
+                        self.send_json(apply_face_annotations(event_store, store, items))
+                except Exception as exc:  # noqa: BLE001 - HTTP boundary should return JSON.
+                    self.send_error_json(400, str(exc))
+                return
 
             if parsed.path == "/api/recognize":
                 try:

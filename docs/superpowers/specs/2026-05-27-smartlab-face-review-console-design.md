@@ -104,7 +104,7 @@ HTTP 是主路径，用于快速拉取列表、图片和批量提交。串口是
 
 第一版新增或扩展以下接口：
 
-- `GET /api/faces/events?status=unknown&limit=50`：列出事件摘要。
+- `GET /api/faces/events?status=<all|known|unknown|corrected|ignored|deleted>&limit=50`：列出事件摘要。
 - `GET /api/faces/events/<event_id>/thumb`：返回缩略图 JPEG。
 - `GET /api/faces/events/<event_id>/image`：返回裁剪图 JPEG。
 - `GET /api/faces/people`：列出已知人员和样本数量。
@@ -149,7 +149,7 @@ HTTP 是主路径，用于快速拉取列表、图片和批量提交。串口是
 - `smartlabctl face people --json`
 - `smartlabctl face thumb --event-id <id> --json`
 - `smartlabctl face annotate --event-id <id> --action assign_existing --person Aidan --json`
-- `smartlabctl face apply --json`
+- `smartlabctl face apply --items-json '[...]' --json`
 - `smartlabctl face reload --json`
 
 串口模式下图片默认传缩略图，返回 base64 JPEG 和元数据。完整裁剪图只在用户明确请求时分块传输，避免串口卡死。上位机需要显示“串口模式较慢”的状态提示。

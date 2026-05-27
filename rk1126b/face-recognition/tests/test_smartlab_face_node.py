@@ -1,6 +1,11 @@
 import importlib.util
+import json
 import tempfile
+import threading
 import unittest
+import urllib.error
+import urllib.request
+from http.server import ThreadingHTTPServer
 from pathlib import Path
 
 import numpy as np
@@ -14,6 +19,54 @@ def load_module():
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
+
+
+class FakeCamera:
+    device = "/dev/fake"
+
+    def read(self):
+        return np.zeros((20, 20, 3), dtype=np.uint8)
+
+
+class FakeDetector:
+    backend = "fake"
+    available = True
+    cascade_path = None
+    yunet_path = None
+
+    def detect(self, _image):
+        return [{"box": [0, 0, 10, 10], "confidence": 0.9}]
+
+
+class FakeRecognizer:
+    backend = "fake"
+    model_path = None
+
+    def extract(self, _image, _face):
+        return np.array([1.0, 0.0], dtype=np.float32)
+
+
+class FaceHttpServer:
+    def __init__(self, node, store, data_dir):
+        handler = node.make_handler(FakeCamera(), FakeDetector(), FakeRecognizer(), store, data_dir)
+        self.server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
+        self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
+
+    def __enter__(self):
+        self.thread.start()
+        return f"http://127.0.0.1:{self.server.server_port}"
+
+    def __exit__(self, exc_type, exc, tb):
+        self.server.shutdown()
+        self.server.server_close()
+        self.thread.join(timeout=2)
+
+
+def http_json(url, payload=None):
+    data = None if payload is None else json.dumps(payload).encode("utf-8")
+    request = urllib.request.Request(url, data=data, headers={"Content-Type": "application/json"})
+    with urllib.request.urlopen(request, timeout=5) as response:
+        return json.loads(response.read().decode("utf-8"))
 
 
 class SmartLabFaceNodeTests(unittest.TestCase):
@@ -38,6 +91,45 @@ class SmartLabFaceNodeTests(unittest.TestCase):
             self.assertTrue(match["is_known"])
             self.assertEqual(match["greeting"], "hello")
             self.assertGreater(match["confidence"], 0.75)
+
+    def test_face_store_persists_multiple_samples_per_person(self):
+        node = load_module()
+
+        with tempfile.TemporaryDirectory() as tmp:
+            store = node.FaceStore(Path(tmp), threshold=0.75)
+            store.add_sample("aidan", np.array([1.0, 0.0, 0.0], dtype=np.float32), "hello", sample_id="front")
+            store.add_sample("aidan", np.array([0.0, 1.0, 0.0], dtype=np.float32), "hello", sample_id="side")
+
+            reloaded = node.FaceStore(Path(tmp), threshold=0.75)
+            front = reloaded.match(np.array([0.95, 0.05, 0.0], dtype=np.float32))
+            side = reloaded.match(np.array([0.05, 0.95, 0.0], dtype=np.float32))
+            people = reloaded.people_summary()
+
+        self.assertEqual(front["name"], "aidan")
+        self.assertEqual(side["name"], "aidan")
+        self.assertEqual(people[0]["name"], "aidan")
+        self.assertEqual(people[0]["sample_count"], 2)
+
+    def test_face_store_loads_legacy_single_embedding_meta(self):
+        node = load_module()
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            known_dir = root / "known_faces"
+            known_dir.mkdir()
+            emb_path = known_dir / "aidan.npy"
+            np.save(emb_path, node.normalize_embedding(np.array([1.0, 0.0], dtype=np.float32)))
+            (known_dir / "faces_meta.json").write_text(
+                '{"aidan":{"embedding_file":"' + str(emb_path).replace("\\", "\\\\") + '","greeting":"hello"}}',
+                encoding="utf-8",
+            )
+
+            store = node.FaceStore(root, threshold=0.75)
+            match = store.match(np.array([0.9, 0.1], dtype=np.float32))
+
+        self.assertTrue(match["is_known"])
+        self.assertEqual(match["name"], "aidan")
+        self.assertEqual(match["greeting"], "hello")
 
     def test_face_store_reports_unknown_for_empty_or_low_score_matches(self):
         node = load_module()
@@ -92,6 +184,173 @@ class SmartLabFaceNodeTests(unittest.TestCase):
             self.assertEqual(node.find_model_path(root / "models", str(env_path), "face.onnx"), env_path)
             self.assertEqual(node.find_model_path(root / "models", "", "face.onnx"), model_path)
             self.assertIsNone(node.find_model_path(root / "models", "", "missing.onnx"))
+
+    def test_face_event_store_lists_and_updates_annotation_status(self):
+        node = load_module()
+
+        with tempfile.TemporaryDirectory() as tmp:
+            data_dir = Path(tmp)
+            store = node.FaceStore(data_dir, threshold=0.75)
+            events = node.FaceEventStore(data_dir)
+            event = events.add_event(
+                image=None,
+                face={"box": [0, 0, 10, 10], "confidence": 0.8},
+                embedding=np.array([1.0, 0.0], dtype=np.float32),
+                match={"name": "unknown", "confidence": -1.0, "is_known": False, "greeting": ""},
+                source="test",
+                event_id="event-1",
+            )
+
+            listed = events.list_events(status="unknown")
+            result = node.apply_face_annotations(
+                events,
+                store,
+                [{"event_id": "event-1", "action": "assign_existing", "person": "aidan"}],
+            )
+            updated = events.get_event("event-1")
+            match = store.match(np.array([0.95, 0.05], dtype=np.float32))
+
+        self.assertEqual(event["event_id"], "event-1")
+        self.assertEqual(listed[0]["event_id"], "event-1")
+        self.assertTrue(result["ok"])
+        self.assertEqual(result["results"][0]["status"], "applied")
+        self.assertEqual(updated["classification"], "corrected")
+        self.assertEqual(updated["name"], "aidan")
+        self.assertTrue(match["is_known"])
+        self.assertEqual(match["name"], "aidan")
+
+    def test_face_event_store_keep_unknown_and_delete_do_not_add_samples(self):
+        node = load_module()
+
+        with tempfile.TemporaryDirectory() as tmp:
+            data_dir = Path(tmp)
+            store = node.FaceStore(data_dir, threshold=0.75)
+            events = node.FaceEventStore(data_dir)
+            events.add_event(
+                image=None,
+                face={"box": [0, 0, 10, 10], "confidence": 0.8},
+                embedding=np.array([1.0, 0.0], dtype=np.float32),
+                match={"name": "unknown", "confidence": -1.0, "is_known": False, "greeting": ""},
+                source="test",
+                event_id="event-keep",
+            )
+            events.add_event(
+                image=None,
+                face={"box": [0, 0, 10, 10], "confidence": 0.8},
+                embedding=np.array([0.0, 1.0], dtype=np.float32),
+                match={"name": "unknown", "confidence": -1.0, "is_known": False, "greeting": ""},
+                source="test",
+                event_id="event-delete",
+            )
+
+            result = node.apply_face_annotations(
+                events,
+                store,
+                [
+                    {"event_id": "event-keep", "action": "keep_unknown"},
+                    {"event_id": "event-delete", "action": "delete_event"},
+                ],
+            )
+
+            self.assertTrue(result["ok"])
+            self.assertEqual(events.get_event("event-keep")["classification"], "ignored")
+            self.assertEqual(events.get_event("event-delete")["classification"], "deleted")
+            self.assertEqual(store.people_summary(), [])
+
+    def test_face_http_management_routes_list_events_people_and_health(self):
+        node = load_module()
+
+        with tempfile.TemporaryDirectory() as tmp:
+            data_dir = Path(tmp)
+            store = node.FaceStore(data_dir, threshold=0.75)
+            store.add_sample("aidan", np.array([1.0, 0.0], dtype=np.float32), sample_id="front")
+            events = node.FaceEventStore(data_dir)
+            events.add_event(
+                image=None,
+                face={"box": [0, 0, 10, 10], "confidence": 0.8},
+                embedding=np.array([0.0, 1.0], dtype=np.float32),
+                match={"name": "unknown", "confidence": -1.0, "is_known": False, "greeting": ""},
+                event_id="event-http",
+            )
+
+            with FaceHttpServer(node, store, data_dir) as base_url:
+                listed = http_json(f"{base_url}/api/faces/events?status=unknown&limit=5")
+                people = http_json(f"{base_url}/api/faces/people")
+                health = http_json(f"{base_url}/api/health")
+
+        self.assertEqual(listed["events"][0]["event_id"], "event-http")
+        self.assertEqual(people["people"][0]["name"], "aidan")
+        self.assertEqual(health["known_people"], 1)
+        self.assertEqual(health["known_samples"], 1)
+        self.assertEqual(health["face_db_schema_version"], 2)
+        self.assertEqual(health["unknown_events"], 1)
+
+    def test_face_http_annotation_apply_updates_event_and_keeps_partial_failures(self):
+        node = load_module()
+
+        with tempfile.TemporaryDirectory() as tmp:
+            data_dir = Path(tmp)
+            store = node.FaceStore(data_dir, threshold=0.75)
+            events = node.FaceEventStore(data_dir)
+            events.add_event(
+                image=None,
+                face={"box": [0, 0, 10, 10], "confidence": 0.8},
+                embedding=np.array([1.0, 0.0], dtype=np.float32),
+                match={"name": "unknown", "confidence": -1.0, "is_known": False, "greeting": ""},
+                event_id="event-apply",
+            )
+
+            with FaceHttpServer(node, store, data_dir) as base_url:
+                preview = http_json(
+                    f"{base_url}/api/faces/annotations/preview",
+                    {"items": [{"event_id": "event-apply", "action": "assign_existing", "person": "aidan"}]},
+                )
+                applied = http_json(
+                    f"{base_url}/api/faces/annotations/apply",
+                    {
+                        "items": [
+                            {"event_id": "event-apply", "action": "assign_existing", "person": "aidan"},
+                            {"event_id": "missing", "action": "keep_unknown"},
+                        ]
+                    },
+                )
+
+            self.assertTrue(preview["items"][0]["ok"])
+            self.assertFalse(applied["ok"])
+            self.assertEqual(applied["results"][0]["status"], "applied")
+            self.assertEqual(applied["results"][1]["status"], "failed")
+            self.assertEqual(events.get_event("event-apply")["classification"], "corrected")
+            self.assertEqual(store.people_summary()[0]["sample_count"], 1)
+
+    def test_face_http_thumb_route_serves_image_bytes_and_missing_errors_as_json(self):
+        node = load_module()
+
+        with tempfile.TemporaryDirectory() as tmp:
+            data_dir = Path(tmp)
+            store = node.FaceStore(data_dir, threshold=0.75)
+            events = node.FaceEventStore(data_dir)
+            events.add_event(
+                image=None,
+                face={"box": [0, 0, 10, 10], "confidence": 0.8},
+                embedding=np.array([1.0, 0.0], dtype=np.float32),
+                match={"name": "unknown", "confidence": -1.0, "is_known": False, "greeting": ""},
+                event_id="event-thumb",
+            )
+            thumb = data_dir / "thumb.jpg"
+            thumb.write_bytes(b"fake-jpeg")
+            events.update_event("event-thumb", {"thumb_path": str(thumb)})
+
+            with FaceHttpServer(node, store, data_dir) as base_url:
+                with urllib.request.urlopen(f"{base_url}/api/faces/events/event-thumb/thumb", timeout=5) as response:
+                    image_bytes = response.read()
+                    content_type = response.headers.get("Content-Type")
+                with self.assertRaises(urllib.error.HTTPError) as raised:
+                    urllib.request.urlopen(f"{base_url}/api/faces/events/missing/thumb", timeout=5)
+                error = json.loads(raised.exception.read().decode("utf-8"))
+
+        self.assertEqual(image_bytes, b"fake-jpeg")
+        self.assertEqual(content_type, "image/jpeg")
+        self.assertEqual(error["error"], "image not found")
 
 
 if __name__ == "__main__":

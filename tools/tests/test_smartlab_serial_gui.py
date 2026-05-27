@@ -71,6 +71,21 @@ class SerialGuiTests(unittest.TestCase):
             ],
         )
 
+    def test_build_face_annotate_parts_omits_empty_person(self):
+        parts = self.mod.build_face_annotate_parts("event-1", "keep_unknown", "")
+
+        self.assertEqual(parts, ["face", "annotate", "--event-id", "event-1", "--action", "keep_unknown"])
+
+    def test_build_face_annotate_parts_includes_person(self):
+        parts = self.mod.build_face_annotate_parts("event-1", "assign_existing", "Aidan")
+
+        self.assertEqual(parts, ["face", "annotate", "--event-id", "event-1", "--action", "assign_existing", "--person", "Aidan"])
+
+    def test_face_channel_label_prefers_http_then_serial(self):
+        self.assertEqual(self.mod.face_channel_label(http_available=True, serial_available=True), "HTTP")
+        self.assertEqual(self.mod.face_channel_label(http_available=False, serial_available=True), "串口")
+        self.assertEqual(self.mod.face_channel_label(http_available=False, serial_available=False), "离线")
+
     def test_summarize_status_includes_core_modules(self):
         summary = self.mod.summarize_status(
             {

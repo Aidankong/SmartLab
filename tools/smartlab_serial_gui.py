@@ -2,6 +2,7 @@
 """Tkinter GUI for SmartLab RK1126B serial maintenance."""
 
 import argparse
+import io
 import json
 import queue
 import sys
@@ -12,6 +13,13 @@ from tkinter import messagebox, scrolledtext, ttk
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from smartlab_serial_console import DEFAULT_BAUD, DEFAULT_COMMAND_TIMEOUT, DEFAULT_PORT, LoginRequiredError, SerialConsoleError, SerialShell
+from smartlab_face_client import AnnotationQueue, FaceClientError, FaceHttpClient, FaceSerialClient
+
+try:
+    from PIL import Image, ImageTk
+except ImportError:  # Pillow is optional; annotation still works without previews.
+    Image = None
+    ImageTk = None
 
 
 def build_wifi_set_parts(ssid, password, ip="", gateway="", dns=""):
@@ -47,6 +55,23 @@ def build_face_set_parts(threshold="", poll=None, ha_webhook="", poll_interval="
     if str(ha_webhook).strip():
         parts.extend(["--ha-webhook", str(ha_webhook).strip()])
     return parts
+
+
+def build_face_annotate_parts(event_id, action, person="", greeting=""):
+    parts = ["face", "annotate", "--event-id", str(event_id), "--action", str(action)]
+    if str(person).strip():
+        parts.extend(["--person", str(person).strip()])
+    if str(greeting).strip():
+        parts.extend(["--greeting", str(greeting).strip()])
+    return parts
+
+
+def face_channel_label(http_available=False, serial_available=False):
+    if http_available:
+        return "HTTP"
+    if serial_available:
+        return "串口"
+    return "离线"
 
 
 def redact_command_parts(parts):
@@ -115,6 +140,16 @@ class SmartLabSerialGUI:
         self.poll_var = tk.BooleanVar(value=False)
         self.poll_interval_var = tk.StringVar(value="1.0")
         self.ha_webhook_var = tk.StringVar(value="http://192.168.10.136:8123/api/webhook/face_detected")
+        self.face_api_var = tk.StringVar(value="http://192.168.10.50:5000")
+        self.face_filter_var = tk.StringVar(value="unknown")
+        self.face_channel_var = tk.StringVar(value="离线")
+        self.face_person_var = tk.StringVar(value="")
+        self.face_new_person_var = tk.StringVar(value="")
+        self.face_detail_var = tk.StringVar(value="未选择人脸事件")
+        self.face_events = []
+        self.face_people = []
+        self.face_queue = AnnotationQueue()
+        self.face_photo = None
 
         self._build()
         self.root.after(100, self._drain_results)
@@ -145,6 +180,7 @@ class SmartLabSerialGUI:
         tabs.add(self._wifi_tab(tabs), text="WiFi")
         tabs.add(self._service_tab(tabs), text="服务")
         tabs.add(self._params_tab(tabs), text="参数")
+        tabs.add(self._face_review_tab(tabs), text="人脸管理")
         tabs.add(self._diag_tab(tabs), text="诊断")
 
     def _status_tab(self, parent):
@@ -206,6 +242,69 @@ class SmartLabSerialGUI:
         ttk.Label(face, text="HA Webhook").grid(row=1, column=0, padx=6, pady=8)
         ttk.Entry(face, textvariable=self.ha_webhook_var, width=62).grid(row=1, column=1, columnspan=4, sticky=tk.W, padx=6, pady=8)
         ttk.Button(face, text="应用人脸参数", command=self.set_face).grid(row=1, column=5, padx=10, pady=8)
+        return frame
+
+    def _face_review_tab(self, parent):
+        frame = ttk.Frame(parent, padding=10)
+
+        toolbar = ttk.Frame(frame)
+        toolbar.pack(fill=tk.X)
+        ttk.Label(toolbar, text="1126B HTTP").pack(side=tk.LEFT, padx=(0, 6))
+        ttk.Entry(toolbar, textvariable=self.face_api_var, width=34).pack(side=tk.LEFT, padx=6)
+        ttk.Label(toolbar, text="筛选").pack(side=tk.LEFT, padx=(16, 6))
+        ttk.Combobox(
+            toolbar,
+            textvariable=self.face_filter_var,
+            values=["unknown", "known", "corrected", "ignored", "deleted", "all"],
+            width=12,
+            state="readonly",
+        ).pack(side=tk.LEFT, padx=6)
+        ttk.Button(toolbar, text="刷新", command=self.refresh_face_events).pack(side=tk.LEFT, padx=6)
+        ttk.Label(toolbar, text="通道").pack(side=tk.LEFT, padx=(16, 6))
+        ttk.Label(toolbar, textvariable=self.face_channel_var).pack(side=tk.LEFT, padx=6)
+
+        body = ttk.Frame(frame)
+        body.pack(fill=tk.BOTH, expand=True, pady=(10, 8))
+        self.face_tree = ttk.Treeview(body, columns=("time", "name", "confidence", "status"), show="headings", height=10)
+        for key, label, width in [
+            ("time", "时间", 140),
+            ("name", "人名", 100),
+            ("confidence", "置信度", 80),
+            ("status", "状态", 90),
+        ]:
+            self.face_tree.heading(key, text=label)
+            self.face_tree.column(key, width=width, stretch=True)
+        self.face_tree.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
+        self.face_tree.bind("<<TreeviewSelect>>", self.on_face_selected)
+
+        detail = ttk.LabelFrame(body, text="详情与标注", padding=8)
+        detail.pack(side=tk.LEFT, fill=tk.Y, padx=(10, 0))
+        self.face_image_label = ttk.Label(detail, text="选择事件后可加载缩略图", anchor=tk.CENTER)
+        self.face_image_label.pack(fill=tk.X, pady=(0, 8))
+        ttk.Button(detail, text="加载缩略图", command=self.load_selected_face_thumb).pack(fill=tk.X, pady=(0, 8))
+        ttk.Label(detail, textvariable=self.face_detail_var, wraplength=260, justify=tk.LEFT).pack(fill=tk.X, pady=(0, 8))
+        ttk.Label(detail, text="已有人员").pack(anchor=tk.W)
+        self.face_people_combo = ttk.Combobox(detail, textvariable=self.face_person_var, width=26)
+        self.face_people_combo.pack(fill=tk.X, pady=(2, 8))
+        ttk.Label(detail, text="新建/修正为").pack(anchor=tk.W)
+        ttk.Entry(detail, textvariable=self.face_new_person_var, width=28).pack(fill=tk.X, pady=(2, 8))
+        ttk.Button(detail, text="标为已知/修正", command=lambda: self.queue_face_annotation("assign_existing")).pack(fill=tk.X, pady=2)
+        ttk.Button(detail, text="新建人员", command=lambda: self.queue_face_annotation("create_person")).pack(fill=tk.X, pady=2)
+        ttk.Button(detail, text="保持陌生人", command=lambda: self.queue_face_annotation("keep_unknown")).pack(fill=tk.X, pady=2)
+        ttk.Button(detail, text="删除样本", command=lambda: self.queue_face_annotation("delete_event")).pack(fill=tk.X, pady=2)
+
+        queue_frame = ttk.LabelFrame(frame, text="待提交队列", padding=8)
+        queue_frame.pack(fill=tk.X)
+        self.face_queue_tree = ttk.Treeview(queue_frame, columns=("event", "action", "person"), show="headings", height=4)
+        for key, label, width in [("event", "事件", 180), ("action", "动作", 130), ("person", "人员", 120)]:
+            self.face_queue_tree.heading(key, text=label)
+            self.face_queue_tree.column(key, width=width, stretch=True)
+        self.face_queue_tree.pack(side=tk.LEFT, fill=tk.X, expand=True)
+        buttons = ttk.Frame(queue_frame)
+        buttons.pack(side=tk.LEFT, padx=(10, 0))
+        ttk.Button(buttons, text="移除选中", command=self.remove_selected_face_queue_item).pack(fill=tk.X, pady=2)
+        ttk.Button(buttons, text="清空", command=self.clear_face_queue).pack(fill=tk.X, pady=2)
+        ttk.Button(buttons, text="一键同步", command=self.apply_face_queue).pack(fill=tk.X, pady=2)
         return frame
 
     def _diag_tab(self, parent):
@@ -290,20 +389,228 @@ class SmartLabSerialGUI:
             )
         )
 
+    def selected_face_event(self):
+        selected = self.face_tree.selection()
+        if not selected:
+            return None
+        event_id = selected[0]
+        for event in self.face_events:
+            if str(event.get("event_id")) == event_id:
+                return event
+        return None
+
+    def face_serial_client(self):
+        shell = self.require_shell()
+        return FaceSerialClient(shell) if shell is not None else None
+
+    def refresh_face_events(self):
+        if self.command_running:
+            messagebox.showinfo("正在执行", "上一条命令还没有结束。")
+            return
+        self.command_running = True
+        self.busy_var.set("刷新人脸...")
+        status = self.face_filter_var.get().strip() or "unknown"
+        base_url = self.face_api_var.get().strip()
+
+        def worker():
+            try:
+                client = FaceHttpClient(base_url)
+                events = client.list_events(status=status, limit=50)
+                people = client.list_people()
+                self.results.put(("face_events", "HTTP", events, people))
+            except Exception as http_exc:
+                if self.shell is None:
+                    self.results.put(("face_error", "HTTP", http_exc, None))
+                    return
+                try:
+                    client = FaceSerialClient(self.shell)
+                    events = client.list_events(status=status, limit=20)
+                    people = client.list_people()
+                    self.results.put(("face_events", "串口", events, people))
+                except Exception as serial_exc:
+                    self.results.put(("face_error", "串口", serial_exc, None))
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    def populate_face_events(self, events_payload, people_payload, channel):
+        self.face_channel_var.set(channel)
+        self.face_events = list(events_payload.get("events", []))
+        self.face_people = list(people_payload.get("people", []))
+        names = [person.get("name", "") for person in self.face_people if person.get("name")]
+        self.face_people_combo.configure(values=names)
+        for item in self.face_tree.get_children():
+            self.face_tree.delete(item)
+        for event in self.face_events:
+            confidence = event.get("confidence", "")
+            if isinstance(confidence, (int, float)):
+                confidence = f"{confidence:.3f}"
+            self.face_tree.insert(
+                "",
+                tk.END,
+                iid=str(event.get("event_id")),
+                values=(
+                    event.get("timestamp", ""),
+                    event.get("name", ""),
+                    confidence,
+                    event.get("classification", ""),
+                ),
+            )
+        self.write_output(f"人脸事件已刷新：{len(self.face_events)} 条，通道 {channel}。")
+
+    def on_face_selected(self, _event=None):
+        event = self.selected_face_event()
+        if not event:
+            self.face_detail_var.set("未选择人脸事件")
+            self.face_image_label.configure(text="选择事件后可加载缩略图", image="")
+            return
+        quality = event.get("quality", {})
+        self.face_detail_var.set(
+            "\n".join(
+                [
+                    f"事件: {event.get('event_id', '')}",
+                    f"状态: {event.get('classification', '')}",
+                    f"人名: {event.get('name', '')}",
+                    f"置信度: {event.get('confidence', '')}",
+                    f"人脸尺寸: {quality.get('face_width', '-')} x {quality.get('face_height', '-')}",
+                ]
+            )
+        )
+
+    def load_selected_face_thumb(self):
+        event = self.selected_face_event()
+        if not event:
+            messagebox.showwarning("未选择事件", "请先选择一条人脸事件。")
+            return
+        if self.command_running:
+            messagebox.showinfo("正在执行", "上一条命令还没有结束。")
+            return
+        self.command_running = True
+        self.busy_var.set("加载缩略图...")
+        event_id = event["event_id"]
+        base_url = self.face_api_var.get().strip()
+
+        def worker():
+            try:
+                image_bytes = FaceHttpClient(base_url).get_thumb(event_id)
+                self.results.put(("face_thumb", "HTTP", event_id, image_bytes))
+            except Exception as http_exc:
+                if self.shell is None:
+                    self.results.put(("face_error", "HTTP", http_exc, None))
+                    return
+                try:
+                    image_bytes = FaceSerialClient(self.shell).get_thumb(event_id)
+                    self.results.put(("face_thumb", "串口", event_id, image_bytes))
+                except Exception as serial_exc:
+                    self.results.put(("face_error", "串口", serial_exc, None))
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    def show_face_thumb(self, image_bytes, channel):
+        self.face_channel_var.set(channel)
+        if Image is None or ImageTk is None:
+            self.face_image_label.configure(text="已加载缩略图；当前未安装 Pillow，不能内嵌预览。", image="")
+            return
+        image = Image.open(io.BytesIO(image_bytes))
+        image.thumbnail((240, 180))
+        self.face_photo = ImageTk.PhotoImage(image)
+        self.face_image_label.configure(image=self.face_photo, text="")
+
+    def queue_face_annotation(self, action):
+        event = self.selected_face_event()
+        if not event:
+            messagebox.showwarning("未选择事件", "请先选择一条人脸事件。")
+            return
+        person = self.face_new_person_var.get().strip() or self.face_person_var.get().strip()
+        if action in {"assign_existing", "create_person"} and not person:
+            messagebox.showwarning("缺少人员", "请选择已有人员或输入新人员名称。")
+            return
+        item = {"event_id": event["event_id"], "action": action}
+        if person and action in {"assign_existing", "create_person", "reassign"}:
+            item["person"] = person
+        self.face_queue.add(item)
+        self.refresh_face_queue()
+
+    def refresh_face_queue(self):
+        for item in self.face_queue_tree.get_children():
+            self.face_queue_tree.delete(item)
+        for item in self.face_queue.items:
+            event_id = str(item.get("event_id"))
+            self.face_queue_tree.insert("", tk.END, iid=event_id, values=(event_id, item.get("action", ""), item.get("person", "")))
+
+    def remove_selected_face_queue_item(self):
+        selected = set(self.face_queue_tree.selection())
+        if selected:
+            self.face_queue.remove_event_ids(selected)
+            self.refresh_face_queue()
+
+    def clear_face_queue(self):
+        self.face_queue.clear()
+        self.refresh_face_queue()
+
+    def apply_face_queue(self):
+        if not self.face_queue.items:
+            messagebox.showinfo("没有待提交项", "请先添加人脸标注。")
+            return
+        if self.command_running:
+            messagebox.showinfo("正在执行", "上一条命令还没有结束。")
+            return
+        self.command_running = True
+        self.busy_var.set("同步人脸标注...")
+        items = list(self.face_queue.items)
+        base_url = self.face_api_var.get().strip()
+
+        def worker():
+            try:
+                payload = FaceHttpClient(base_url).apply_annotations(items)
+                self.results.put(("face_apply", "HTTP", payload, None))
+            except Exception as http_exc:
+                if self.shell is None:
+                    self.results.put(("face_error", "HTTP", http_exc, None))
+                    return
+                try:
+                    payload = FaceSerialClient(self.shell).apply_annotations(items)
+                    self.results.put(("face_apply", "串口", payload, None))
+                except Exception as serial_exc:
+                    self.results.put(("face_error", "串口", serial_exc, None))
+
+        threading.Thread(target=worker, daemon=True).start()
+
     def _drain_results(self):
         try:
             while True:
-                kind, parts, value, summarize = self.results.get_nowait()
+                item = self.results.get_nowait()
+                kind = item[0]
                 self.command_running = False
                 self.busy_var.set("")
-                if kind == "ok":
-                    self.write_output(f"$ smartlabctl {redact_command_parts(parts)} --json")
-                    if summarize and parts == ["status"]:
-                        self.write_output(summarize_status(value))
-                    self.write_output(json.dumps(value, ensure_ascii=False, indent=2, sort_keys=True))
+                if kind == "face_events":
+                    _kind, channel, events, people = item
+                    self.populate_face_events(events, people, channel)
+                elif kind == "face_apply":
+                    _kind, channel, payload, _unused = item
+                    self.face_channel_var.set(channel)
+                    applied = {result.get("event_id") for result in payload.get("results", []) if result.get("status") == "applied"}
+                    self.face_queue.remove_event_ids(applied)
+                    self.refresh_face_queue()
+                    self.write_output(json.dumps(payload, ensure_ascii=False, indent=2, sort_keys=True))
+                    self.refresh_face_events()
+                elif kind == "face_thumb":
+                    _kind, channel, _event_id, image_bytes = item
+                    self.show_face_thumb(image_bytes, channel)
+                elif kind == "face_error":
+                    _kind, channel, value, _unused = item
+                    self.face_channel_var.set(face_channel_label(channel == "HTTP", self.shell is not None))
+                    self.write_output(f"人脸管理失败 ({channel}): {value}")
+                    messagebox.showerror("人脸管理失败", str(value))
                 else:
-                    self.write_output(f"命令失败 {' '.join(parts)}: {value}")
-                    messagebox.showerror("命令失败", str(value))
+                    _kind, parts, value, summarize = item
+                    if kind == "ok":
+                        self.write_output(f"$ smartlabctl {redact_command_parts(parts)} --json")
+                        if summarize and parts == ["status"]:
+                            self.write_output(summarize_status(value))
+                        self.write_output(json.dumps(value, ensure_ascii=False, indent=2, sort_keys=True))
+                    else:
+                        self.write_output(f"命令失败 {' '.join(parts)}: {value}")
+                        messagebox.showerror("命令失败", str(value))
         except queue.Empty:
             pass
         self.root.after(100, self._drain_results)

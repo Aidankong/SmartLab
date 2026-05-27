@@ -125,6 +125,86 @@ network={
         self.assertNotIn("secret-token", encoded)
         self.assertIn('"HA_TOKEN": "***"', encoded)
 
+    def test_face_events_command_calls_local_face_api(self):
+        captured = {}
+
+        def fake_urlopen(request, timeout):
+            captured["url"] = request.full_url
+            captured["timeout"] = timeout
+            return FakeHttpResponse(b'{"ok":true,"events":[]}')
+
+        args = self.mod.build_parser().parse_args(["face", "events", "--status", "unknown", "--limit", "3", "--json"])
+        with mock.patch.object(self.mod.urllib.request, "urlopen", side_effect=fake_urlopen):
+            result = self.mod.dispatch(args)
+
+        self.assertTrue(result["ok"])
+        self.assertEqual(captured["url"], "http://127.0.0.1:5000/api/faces/events?status=unknown&limit=3")
+
+    def test_face_thumb_command_returns_base64_image(self):
+        def fake_urlopen(request, timeout):
+            return FakeHttpResponse(b"fake-jpeg", headers={"Content-Type": "image/jpeg"})
+
+        args = self.mod.build_parser().parse_args(["face", "thumb", "--event-id", "event-1", "--json"])
+        with mock.patch.object(self.mod.urllib.request, "urlopen", side_effect=fake_urlopen):
+            result = self.mod.dispatch(args)
+
+        self.assertTrue(result["ok"])
+        self.assertEqual(result["event_id"], "event-1")
+        self.assertEqual(result["mime"], "image/jpeg")
+        self.assertEqual(result["image_base64"], "ZmFrZS1qcGVn")
+
+    def test_face_annotate_command_posts_annotation_payload(self):
+        captured = {}
+
+        def fake_urlopen(request, timeout):
+            captured["url"] = request.full_url
+            captured["body"] = json.loads(request.data.decode("utf-8"))
+            return FakeHttpResponse(b'{"ok":true,"results":[{"status":"applied"}]}')
+
+        args = self.mod.build_parser().parse_args(
+            [
+                "face",
+                "annotate",
+                "--event-id",
+                "event-1",
+                "--action",
+                "assign_existing",
+                "--person",
+                "Aidan",
+                "--json",
+            ]
+        )
+        with mock.patch.object(self.mod.urllib.request, "urlopen", side_effect=fake_urlopen):
+            result = self.mod.dispatch(args)
+
+        self.assertTrue(result["ok"])
+        self.assertEqual(captured["url"], "http://127.0.0.1:5000/api/faces/annotations/apply")
+        self.assertEqual(captured["body"]["items"][0]["event_id"], "event-1")
+        self.assertEqual(captured["body"]["items"][0]["person"], "Aidan")
+
+    def test_face_api_unavailable_returns_json_payload(self):
+        args = self.mod.build_parser().parse_args(["face", "people", "--json"])
+        with mock.patch.object(self.mod.urllib.request, "urlopen", side_effect=OSError("offline")):
+            result = self.mod.dispatch(args)
+
+        self.assertFalse(result["ok"])
+        self.assertEqual(result["error"], "face api unavailable")
+
+
+class FakeHttpResponse:
+    def __init__(self, body, headers=None):
+        self.body = body
+        self.headers = headers or {"Content-Type": "application/json"}
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, exc_type, exc, tb):
+        return False
+
+    def read(self):
+        return self.body
+
 
 if __name__ == "__main__":
     unittest.main()

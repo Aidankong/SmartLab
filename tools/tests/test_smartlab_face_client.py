@@ -1,0 +1,106 @@
+import base64
+import importlib.util
+import json
+import unittest
+from pathlib import Path
+from unittest import mock
+
+
+MODULE_PATH = Path(__file__).resolve().parents[1] / "smartlab_face_client.py"
+
+
+def load_module():
+    spec = importlib.util.spec_from_file_location("smartlab_face_client", MODULE_PATH)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+class FakeHttpResponse:
+    def __init__(self, body, headers=None):
+        self.body = body
+        self.headers = headers or {"Content-Type": "application/json"}
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, exc_type, exc, tb):
+        return False
+
+    def read(self):
+        return self.body
+
+
+class FakeShell:
+    def __init__(self):
+        self.commands = []
+
+    def run_json(self, parts):
+        self.commands.append(parts)
+        if parts[:2] == ["face", "thumb"]:
+            return {"ok": True, "image_base64": base64.b64encode(b"thumb").decode("ascii")}
+        return {"ok": True, "parts": parts}
+
+
+class SmartLabFaceClientTests(unittest.TestCase):
+    def setUp(self):
+        self.mod = load_module()
+
+    def test_http_client_lists_events_with_status_and_limit(self):
+        captured = {}
+
+        def fake_urlopen(request, timeout):
+            captured["url"] = request.full_url
+            captured["timeout"] = timeout
+            return FakeHttpResponse(b'{"ok":true,"events":[]}')
+
+        client = self.mod.FaceHttpClient("http://board:5000")
+        with mock.patch.object(self.mod.urllib.request, "urlopen", side_effect=fake_urlopen):
+            result = client.list_events(status="unknown", limit=7)
+
+        self.assertTrue(result["ok"])
+        self.assertEqual(captured["url"], "http://board:5000/api/faces/events?status=unknown&limit=7")
+
+    def test_http_client_posts_annotation_payload(self):
+        captured = {}
+
+        def fake_urlopen(request, timeout):
+            captured["url"] = request.full_url
+            captured["body"] = json.loads(request.data.decode("utf-8"))
+            return FakeHttpResponse(b'{"ok":true,"results":[]}')
+
+        client = self.mod.FaceHttpClient("http://board:5000")
+        items = [{"event_id": "event-1", "action": "keep_unknown"}]
+        with mock.patch.object(self.mod.urllib.request, "urlopen", side_effect=fake_urlopen):
+            result = client.apply_annotations(items)
+
+        self.assertTrue(result["ok"])
+        self.assertEqual(captured["url"], "http://board:5000/api/faces/annotations/apply")
+        self.assertEqual(captured["body"], {"items": items})
+
+    def test_serial_client_uses_smartlabctl_parts_and_decodes_thumb(self):
+        shell = FakeShell()
+        client = self.mod.FaceSerialClient(shell)
+
+        events = client.list_events(status="unknown", limit=5)
+        thumb = client.get_thumb("event-1")
+
+        self.assertTrue(events["ok"])
+        self.assertEqual(shell.commands[0], ["face", "events", "--status", "unknown", "--limit", "5"])
+        self.assertEqual(shell.commands[1], ["face", "thumb", "--event-id", "event-1"])
+        self.assertEqual(thumb, b"thumb")
+
+    def test_annotation_queue_builds_payload_and_removes_applied_items(self):
+        queue = self.mod.AnnotationQueue()
+        queue.add({"event_id": "event-1", "action": "keep_unknown"})
+        queue.add({"event_id": "event-2", "action": "delete_event"})
+
+        payload = queue.to_payload()
+        queue.remove_event_ids({"event-1"})
+
+        self.assertEqual(payload, {"items": [{"event_id": "event-1", "action": "keep_unknown"}, {"event_id": "event-2", "action": "delete_event"}]})
+        self.assertEqual(queue.items, [{"event_id": "event-2", "action": "delete_event"}])
+
+
+if __name__ == "__main__":
+    unittest.main()

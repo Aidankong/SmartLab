@@ -20,8 +20,11 @@ __pycache__/
 .cache/
 serial-logs/
 diagnostics/
+face-review-cache/
+face-review-exports/
 *.serial.log
 smartlab-serial-*.json
+*.face-review.json
 
 # Official vendor downloads/manual bundles
 【正点原子】*/

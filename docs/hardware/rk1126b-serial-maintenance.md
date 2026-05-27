@@ -38,6 +38,7 @@ python tools\smartlab_serial_gui.py --port COM7 --baud 1500000 --command-timeout
 - WiFi：写入 SSID、隐藏密码、固定 IP、网关、DNS，并可重启 WiFi。
 - 服务：查看或重启 `audio`、`face`、`voice`、`all`。
 - 参数：调整 LF02 音量、C930e 麦克风音量、采集增益、人脸阈值、轮询开关和 HA webhook。
+- 人脸管理：通过 HTTP 优先、串口兜底查看已知/未知人脸事件、加载缩略图、把样本加入待提交队列并同步到 1126B 人脸库。
 - 诊断：一键读取 `diag` JSON，复制给开发侧排查。
 
 上位机不保存 WiFi 密码。密码只通过当前串口会话发送到板端。
@@ -99,10 +100,33 @@ smartlabctl service status all --json
 smartlabctl service restart audio --json
 smartlabctl audio set --sink-volume 130% --mic-volume 110% --capture 54 --json
 smartlabctl face set --threshold 0.45 --poll 1 --poll-interval 1.0 --ha-webhook http://192.168.10.136:8123/api/webhook/face_detected --json
+smartlabctl face events --status unknown --limit 20 --json
+smartlabctl face people --json
+smartlabctl face thumb --event-id <事件ID> --json
+smartlabctl face annotate --event-id <事件ID> --action assign_existing --person Aidan --json
 smartlabctl diag --json
 ```
 
 所有 `--json` 输出都是单个 JSON 对象。输出会脱敏 `password`、`psk`、`token` 等字段。
+
+## 人脸标注救援流程
+
+无线正常时，在图形上位机“人脸管理”页直接使用默认 HTTP 地址 `http://192.168.10.50:5000`。无线异常但串口可用时，先连接串口，上位机会自动降级到 `smartlabctl face ...` 命令。
+
+推荐流程：
+
+1. 打开“人脸管理”，筛选 `unknown`。
+2. 选择一条事件，必要时加载缩略图。
+3. 选择已有人员或输入新人员名称。
+4. 点击“标为已知/修正”“新建人员”“保持陌生人”或“删除样本”。
+5. 标注先进入待提交队列，确认后点击“一键同步”。
+6. 同步成功后，1126B 会把样本写入多样本人脸库；重启人脸服务后仍会加载这些样本。
+
+注意：
+
+- 人脸照片、embedding、本地缓存和导出文件不得提交到 Git。
+- 本地缓存目录使用 `face-review-cache/` 或 `face-review-exports/`，已在 `.gitignore` 中忽略。
+- 串口模式传图较慢，默认只拉缩略图；完整裁剪图优先通过 HTTP 查看。
 
 ## HA 播报链路
 
