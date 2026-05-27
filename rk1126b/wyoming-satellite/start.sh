@@ -16,6 +16,11 @@ HA_HOST="${HA_HOST:-192.168.1.100}"
 MQTT_HOST="${MQTT_HOST:-192.168.10.136}"
 MQTT_PORT="${MQTT_PORT:-1883}"
 MQTT_TOPIC="${MQTT_TOPIC:-smartlab/alerts/tts}"
+TTS_ENGINE="${TTS_ENGINE:-piper}"
+PIPER_BIN="${PIPER_BIN:-/opt/piper/runtime/piper}"
+PIPER_MODEL="${PIPER_MODEL:-/opt/piper/voices/zh_CN-huayan-medium.onnx}"
+PIPER_ESPEAK_DATA="${PIPER_ESPEAK_DATA:-/opt/piper/runtime/espeak-ng-data}"
+ALERT_COOLDOWN_SECONDS="${ALERT_COOLDOWN_SECONDS:-20}"
 MIC_DEVICE="${MIC_DEVICE:-default}"
 SPEAKER_DEVICE="${SPEAKER_DEVICE:-default}"
 SATELLITE_NAME="${SATELLITE_NAME:-smartlab-rk1126b}"
@@ -36,10 +41,16 @@ if [ "${VOICE_MODE}" = "mqtt_alert" ]; then
     echo "Starting SmartLab MQTT audio bridge..."
     echo "  MQTT: ${MQTT_HOST}:${MQTT_PORT}"
     echo "  Topic: ${MQTT_TOPIC}"
+    echo "  TTS: ${TTS_ENGINE}"
     exec "${PYTHON_BIN}" "${BRIDGE}" \
         --host "${MQTT_HOST}" \
         --port "${MQTT_PORT}" \
-        --topic "${MQTT_TOPIC}"
+        --topic "${MQTT_TOPIC}" \
+        --tts-engine "${TTS_ENGINE}" \
+        --piper-bin "${PIPER_BIN}" \
+        --piper-model "${PIPER_MODEL}" \
+        --piper-espeak-data "${PIPER_ESPEAK_DATA}" \
+        --cooldown-seconds "${ALERT_COOLDOWN_SECONDS}"
 fi
 
 echo "Starting Wyoming Satellite..."

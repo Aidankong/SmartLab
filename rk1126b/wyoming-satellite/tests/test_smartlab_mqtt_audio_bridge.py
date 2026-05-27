@@ -26,18 +26,47 @@ class SmartLabMqttAudioBridgeTests(unittest.TestCase):
         self.assertEqual(offset, len(encoded))
 
     def test_alert_message_prefers_spoken_text(self):
-        payload = b'{"kind":"face_unknown","message":"ignored","spoken_text":"Unknown visitor detected"}'
+        payload = '{"kind":"face_unknown","message":"ignored","spoken_text":"注意，检测到陌生人"}'.encode("utf-8")
 
         message = self.mod.alert_message_from_payload(payload)
 
-        self.assertEqual(message, "Unknown visitor detected")
+        self.assertEqual(message, "注意，检测到陌生人")
 
-    def test_alert_message_falls_back_for_non_ascii_text(self):
-        payload = '{"kind":"face_unknown","message":"检测到陌生人"}'.encode("utf-8")
+    def test_alert_message_uses_chinese_kind_fallback(self):
+        payload = '{"kind":"face_unknown","message":""}'.encode("utf-8")
 
         message = self.mod.alert_message_from_payload(payload)
 
-        self.assertEqual(message, "Unknown visitor detected")
+        self.assertEqual(message, "注意，检测到陌生人进入实验室")
+
+    def test_alert_message_does_not_speak_unknown_name_field(self):
+        payload = '{"kind":"face_unknown","name":"unknown"}'.encode("utf-8")
+
+        message = self.mod.alert_message_from_payload(payload)
+
+        self.assertEqual(message, "注意，检测到陌生人进入实验室")
+
+    def test_alert_key_groups_same_person_and_kind(self):
+        payload = '{"kind":"face_known","name":"aidan","spoken_text":"欢迎回来"}'.encode("utf-8")
+
+        key = self.mod.alert_key_from_payload(payload)
+
+        self.assertEqual(key, "face_known:aidan")
+
+    def test_alert_key_falls_back_to_message(self):
+        payload = '{"kind":"test","spoken_text":"智能实验室语音测试"}'.encode("utf-8")
+
+        key = self.mod.alert_key_from_payload(payload)
+
+        self.assertEqual(key, "test:智能实验室语音测试")
+
+    def test_build_piper_command_uses_voice_assets(self):
+        command = self.mod.build_piper_command("欢迎回来", "/tmp/out.wav")
+
+        self.assertIn("/opt/piper/runtime/piper", command)
+        self.assertIn("--model", command)
+        self.assertIn("/opt/piper/voices/zh_CN-huayan-medium.onnx", command)
+        self.assertIn("--espeak_data", command)
 
     def test_build_espeak_command_uses_pulse_socket(self):
         command = self.mod.build_espeak_command("Smart Lab alert")

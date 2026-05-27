@@ -111,7 +111,16 @@ smartlabctl diag --json
 1. RK1126B `smartlab-face` 识别人脸。
 2. 人脸节点 POST 到 HA webhook：`/api/webhook/face_detected`。
 3. HA 自动化发布 MQTT 到 `smartlab/alerts/tts`。
-4. RK1126B `smartlab_mqtt_audio_bridge.py` 订阅 MQTT，并用本地 `espeak` 通过 LF02 播放短提示。
+4. RK1126B `smartlab_mqtt_audio_bridge.py` 订阅 MQTT，优先用本地 Piper 中文音色生成语音，再通过 LF02 播放。
+
+当前推荐音色：
+
+- 语音包：`zh_CN-huayan-medium`
+- 类型：普通话女声，Piper `medium` 质量
+- 板端路径：`/opt/piper/voices/zh_CN-huayan-medium.onnx`
+- 运行时：`/opt/piper/runtime/piper`
+
+选择原因：这套音色在本地 1126B 上可运行，中文清晰度明显好于 `espeak`，模型体积约 60 MB，播报延迟对门口提示类场景可以接受。`smartlab_mqtt_audio_bridge.py` 默认 20 秒冷却同一类事件，避免人脸轮询时重复播报。
 
 常用检查命令：
 
@@ -142,3 +151,5 @@ tail -80 /tmp/smartlab-voice.log
 - 音频日志：`/tmp/smartlab-audio-init.log`
 - 人脸日志：`/tmp/smartlab-face.log`
 - 播报日志：`/tmp/smartlab-voice.log`
+- Piper 运行时：`/opt/piper/runtime/`
+- Piper 中文音色：`/opt/piper/voices/`

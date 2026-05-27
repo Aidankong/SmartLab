@@ -16,7 +16,7 @@ automation:
           qos: 0
           retain: false
           payload: >-
-            {"kind":"face_known","name":{{ trigger.json.name | default("member") | tojson }},"message":{{ trigger.json.greeting | default("Welcome back") | tojson }},"spoken_text":"Welcome back"}
+            {"kind":"face_known","name":{{ trigger.json.name | default("member") | tojson }},"message":{{ trigger.json.greeting | default("欢迎回来") | tojson }},"spoken_text":{{ trigger.json.greeting | default("欢迎回来") | tojson }}}
       - service: persistent_notification.create
         data:
           title: "成员识别"
@@ -43,4 +43,4 @@ automation:
           qos: 0
           retain: false
           payload: >-
-            {"kind":"face_unknown","name":{{ trigger.json.name | default("unknown") | tojson }},"message":"检测到陌生人进入实验室","spoken_text":"Unknown visitor detected"}
+            {"kind":"face_unknown","name":{{ trigger.json.name | default("unknown") | tojson }},"message":"检测到陌生人进入实验室","spoken_text":"注意，检测到陌生人进入实验室"}

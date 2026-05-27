@@ -287,11 +287,11 @@ def process_lines():
     return result.stdout.splitlines()
 
 
-def process_cmdlines():
-    lines = []
+def process_cmdline_entries():
+    entries = []
     proc = Path("/proc")
     if not proc.exists():
-        return lines
+        return entries
     for path in proc.iterdir():
         if not path.name.isdigit():
             continue
@@ -301,8 +301,12 @@ def process_cmdlines():
             continue
         text = raw.replace(b"\x00", b" ").decode("utf-8", errors="replace").strip()
         if text:
-            lines.append(text)
-    return lines
+            entries.append((int(path.name), text))
+    return entries
+
+
+def process_cmdlines():
+    return [cmdline for _pid, cmdline in process_cmdline_entries()]
 
 
 def process_running(pattern):
@@ -362,6 +366,14 @@ def kill_pattern(pattern):
             os.kill(pid, signal.SIGTERM)
             killed.append(pid)
         except (OSError, ValueError):
+            continue
+    for pid, cmdline in process_cmdline_entries():
+        if pattern not in cmdline or "smartlabctl" in cmdline or pid in killed:
+            continue
+        try:
+            os.kill(pid, signal.SIGTERM)
+            killed.append(pid)
+        except OSError:
             continue
     return killed
 

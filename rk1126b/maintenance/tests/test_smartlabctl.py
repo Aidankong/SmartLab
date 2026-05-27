@@ -87,6 +87,19 @@ network={
 
         self.assertTrue(running)
 
+    def test_kill_pattern_uses_proc_cmdline_entries(self):
+        killed = []
+
+        with mock.patch.object(self.mod, "process_lines", return_value=[]), mock.patch.object(
+            self.mod,
+            "process_cmdline_entries",
+            return_value=[(1173, "python3 /opt/smartlab-voice/smartlab_mqtt_audio_bridge.py")],
+        ), mock.patch.object(self.mod.os, "kill", side_effect=lambda pid, _signal: killed.append(pid)):
+            result = self.mod.kill_pattern("smartlab_mqtt_audio_bridge.py")
+
+        self.assertEqual(result, [1173])
+        self.assertEqual(killed, [1173])
+
     def test_face_set_updates_ha_webhook_poll_interval_and_masks_token(self):
         with tempfile.TemporaryDirectory() as tmpdir:
             self.mod.FACE_ENV = Path(tmpdir) / "face.env"

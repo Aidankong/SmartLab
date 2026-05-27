@@ -88,6 +88,11 @@ VOICE_MODE="mqtt_alert"
 MQTT_HOST="192.168.10.136"
 MQTT_PORT="1883"
 MQTT_TOPIC="smartlab/alerts/tts"
+TTS_ENGINE="piper"
+PIPER_BIN="/opt/piper/runtime/piper"
+PIPER_MODEL="/opt/piper/voices/zh_CN-huayan-medium.onnx"
+PIPER_ESPEAK_DATA="/opt/piper/runtime/espeak-ng-data"
+ALERT_COOLDOWN_SECONDS="20"
 EOF
     chmod 600 "${SMARTLAB_ETC}/voice.env"
 fi

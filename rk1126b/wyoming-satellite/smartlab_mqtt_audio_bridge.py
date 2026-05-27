@@ -12,15 +12,21 @@ import os
 import shlex
 import socket
 import subprocess
+import tempfile
 import time
+from pathlib import Path
 
 
 LOG = logging.getLogger("smartlab-mqtt-audio")
 DEFAULT_TOPIC = "smartlab/alerts/tts"
+DEFAULT_PIPER_BIN = "/opt/piper/runtime/piper"
+DEFAULT_PIPER_MODEL = "/opt/piper/voices/zh_CN-huayan-medium.onnx"
+DEFAULT_PIPER_ESPEAK_DATA = "/opt/piper/runtime/espeak-ng-data"
+DEFAULT_PULSE_SERVER = "unix:/tmp/pulse-socket"
 FALLBACK_MESSAGES = {
-    "face_known": "Welcome back",
-    "face_unknown": "Unknown visitor detected",
-    "test": "Smart Lab alert test",
+    "face_known": "欢迎回来",
+    "face_unknown": "注意，检测到陌生人进入实验室",
+    "test": "智能实验室语音测试",
 }
 
 
@@ -136,44 +142,117 @@ def parse_publish(packet_type, payload):
     return topic, payload[cursor:]
 
 
-def is_ascii_text(text):
-    return bool(text) and all(32 <= ord(char) <= 126 for char in text)
+def is_speakable_text(text):
+    return bool(text) and not all(char.isspace() for char in text)
 
 
 def alert_message_from_payload(payload):
     fallback = "Smart Lab alert"
     try:
-        data = json.loads(payload.decode("utf-8", errors="replace"))
+        data = parse_alert_payload(payload)
         kind = str(data.get("kind", "") or "")
         fallback = FALLBACK_MESSAGES.get(kind, fallback)
-        for key in ("spoken_text", "message", "greeting", "name"):
+        for key in ("spoken_text", "message", "greeting"):
             text = str(data.get(key, "") or "").strip()
-            if is_ascii_text(text):
+            if is_speakable_text(text):
                 return text[:180]
         return fallback
     except (ValueError, TypeError, AttributeError):
         text = payload.decode("utf-8", errors="replace").strip()
-        return text[:180] if is_ascii_text(text) else fallback
+        return text[:180] if is_speakable_text(text) else fallback
 
 
-def build_espeak_command(message, pulse_server="unix:/tmp/pulse-socket", amplitude=180, speed=150):
+def parse_alert_payload(payload):
+    data = json.loads(payload.decode("utf-8", errors="replace"))
+    return data if isinstance(data, dict) else {}
+
+
+def alert_key_from_payload(payload):
+    try:
+        data = parse_alert_payload(payload)
+    except (ValueError, TypeError, AttributeError):
+        return alert_message_from_payload(payload)
+    kind = str(data.get("kind", "") or "alert").strip() or "alert"
+    name = str(data.get("name", "") or "").strip()
+    if name:
+        return f"{kind}:{name}"
+    return f"{kind}:{alert_message_from_payload(payload)}"
+
+
+def build_piper_command(
+    message,
+    output_file,
+    piper_bin=DEFAULT_PIPER_BIN,
+    model=DEFAULT_PIPER_MODEL,
+    espeak_data=DEFAULT_PIPER_ESPEAK_DATA,
+):
+    command = [
+        str(piper_bin),
+        "--model",
+        str(model),
+        "--output_file",
+        str(output_file),
+    ]
+    if espeak_data:
+        command.extend(["--espeak_data", str(espeak_data)])
+    return command
+
+
+def build_espeak_command(message, pulse_server=DEFAULT_PULSE_SERVER, amplitude=180, speed=150):
     return (
         f"PULSE_SERVER={shlex.quote(pulse_server)} "
         f"espeak -a {int(amplitude)} -s {int(speed)} {shlex.quote(message)}"
     )
 
 
-def play_message(message, dry_run=False):
-    command = build_espeak_command(message)
+def piper_available(piper_bin, model):
+    return Path(piper_bin).exists() and Path(model).exists()
+
+
+def play_with_piper(message, args):
+    with tempfile.NamedTemporaryFile(prefix="smartlab-piper-", suffix=".wav", delete=False) as wav:
+        output_file = wav.name
+    try:
+        command = build_piper_command(message, output_file, args.piper_bin, args.piper_model, args.piper_espeak_data)
+        env = os.environ.copy()
+        env["LD_LIBRARY_PATH"] = str(Path(args.piper_bin).resolve().parent)
+        subprocess.run(
+            command,
+            input=(message + "\n").encode("utf-8"),
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            timeout=args.piper_timeout,
+            check=True,
+            env=env,
+        )
+        play_env = os.environ.copy()
+        play_env["PULSE_SERVER"] = args.pulse_server
+        subprocess.run(["paplay", output_file], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=20, check=True, env=play_env)
+        return 0
+    finally:
+        try:
+            os.unlink(output_file)
+        except OSError:
+            pass
+
+
+def play_message(message, args, dry_run=False):
     LOG.info("Playing alert: %s", message)
     if dry_run:
         return 0
+    if args.tts_engine == "piper" and piper_available(args.piper_bin, args.piper_model):
+        try:
+            return play_with_piper(message, args)
+        except Exception as exc:
+            LOG.warning("Piper playback failed, falling back to espeak: %s", exc)
+    command = build_espeak_command(message, args.pulse_server)
     completed = subprocess.run(command, shell=True, timeout=20, check=False)
     return completed.returncode
 
 
 def run_bridge(args):
     client_id = args.client_id or f"smartlab-rk1126b-{os.getpid()}"
+    last_played = {}
     while True:
         try:
             with connect_mqtt(args.host, args.port, client_id, args.topic, args.keepalive) as sock:
@@ -188,7 +267,13 @@ def run_bridge(args):
                     if topic != args.topic:
                         continue
                     message = alert_message_from_payload(message_payload)
-                    play_message(message, dry_run=args.dry_run)
+                    alert_key = alert_key_from_payload(message_payload)
+                    now = time.monotonic()
+                    if args.cooldown_seconds > 0 and now - last_played.get(alert_key, 0) < args.cooldown_seconds:
+                        LOG.info("Skipping alert during cooldown: %s", alert_key)
+                        continue
+                    last_played[alert_key] = now
+                    play_message(message, args, dry_run=args.dry_run)
                     handled += 1
                     if args.once and handled:
                         return 0
@@ -207,6 +292,13 @@ def build_parser():
     parser.add_argument("--client-id", default=os.environ.get("MQTT_CLIENT_ID", ""))
     parser.add_argument("--keepalive", type=int, default=int(os.environ.get("MQTT_KEEPALIVE", "30")))
     parser.add_argument("--reconnect-delay", type=float, default=float(os.environ.get("MQTT_RECONNECT_DELAY", "3")))
+    parser.add_argument("--tts-engine", choices=["piper", "espeak"], default=os.environ.get("TTS_ENGINE", "piper"))
+    parser.add_argument("--piper-bin", default=os.environ.get("PIPER_BIN", DEFAULT_PIPER_BIN))
+    parser.add_argument("--piper-model", default=os.environ.get("PIPER_MODEL", DEFAULT_PIPER_MODEL))
+    parser.add_argument("--piper-espeak-data", default=os.environ.get("PIPER_ESPEAK_DATA", DEFAULT_PIPER_ESPEAK_DATA))
+    parser.add_argument("--piper-timeout", type=float, default=float(os.environ.get("PIPER_TIMEOUT", "30")))
+    parser.add_argument("--pulse-server", default=os.environ.get("PULSE_SERVER", DEFAULT_PULSE_SERVER))
+    parser.add_argument("--cooldown-seconds", type=float, default=float(os.environ.get("ALERT_COOLDOWN_SECONDS", "20")))
     parser.add_argument("--once", action="store_true")
     parser.add_argument("--dry-run", action="store_true")
     return parser

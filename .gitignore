@@ -17,6 +17,7 @@ __pycache__/
 .env
 .claude/
 .tmp/
+.cache/
 serial-logs/
 diagnostics/
 *.serial.log
