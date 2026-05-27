@@ -5,7 +5,17 @@
 
 set -euo pipefail
 
+VOICE_ENV="${VOICE_ENV:-/etc/smartlab/voice.env}"
+if [ -f "${VOICE_ENV}" ]; then
+    # shellcheck source=/dev/null
+    . "${VOICE_ENV}"
+fi
+
+VOICE_MODE="${VOICE_MODE:-mqtt_alert}"
 HA_HOST="${HA_HOST:-192.168.1.100}"
+MQTT_HOST="${MQTT_HOST:-192.168.10.136}"
+MQTT_PORT="${MQTT_PORT:-1883}"
+MQTT_TOPIC="${MQTT_TOPIC:-smartlab/alerts/tts}"
 MIC_DEVICE="${MIC_DEVICE:-default}"
 SPEAKER_DEVICE="${SPEAKER_DEVICE:-default}"
 SATELLITE_NAME="${SATELLITE_NAME:-smartlab-rk1126b}"
@@ -19,6 +29,17 @@ fi
 
 if [ ! -x "${PIP_BIN}" ]; then
     PIP_BIN="$(command -v pip3 || command -v pip)"
+fi
+
+if [ "${VOICE_MODE}" = "mqtt_alert" ]; then
+    BRIDGE="${SMARTLAB_MQTT_AUDIO_BRIDGE:-/opt/smartlab-voice/smartlab_mqtt_audio_bridge.py}"
+    echo "Starting SmartLab MQTT audio bridge..."
+    echo "  MQTT: ${MQTT_HOST}:${MQTT_PORT}"
+    echo "  Topic: ${MQTT_TOPIC}"
+    exec "${PYTHON_BIN}" "${BRIDGE}" \
+        --host "${MQTT_HOST}" \
+        --port "${MQTT_PORT}" \
+        --topic "${MQTT_TOPIC}"
 fi
 
 echo "Starting Wyoming Satellite..."

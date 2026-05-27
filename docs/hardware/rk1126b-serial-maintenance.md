@@ -37,7 +37,7 @@ python tools\smartlab_serial_gui.py --port COM7 --baud 1500000 --command-timeout
 - 状态：读取完整状态、WiFi 状态和服务状态。
 - WiFi：写入 SSID、隐藏密码、固定 IP、网关、DNS，并可重启 WiFi。
 - 服务：查看或重启 `audio`、`face`、`voice`、`all`。
-- 参数：调整 LF02 音量、C930e 麦克风音量、采集增益、人脸阈值和轮询开关。
+- 参数：调整 LF02 音量、C930e 麦克风音量、采集增益、人脸阈值、轮询开关和 HA webhook。
 - 诊断：一键读取 `diag` JSON，复制给开发侧排查。
 
 上位机不保存 WiFi 密码。密码只通过当前串口会话发送到板端。
@@ -104,6 +104,24 @@ smartlabctl diag --json
 
 所有 `--json` 输出都是单个 JSON 对象。输出会脱敏 `password`、`psk`、`token` 等字段。
 
+## HA 播报链路
+
+当前第一版播报链路不依赖 HA `media_player`：
+
+1. RK1126B `smartlab-face` 识别人脸。
+2. 人脸节点 POST 到 HA webhook：`/api/webhook/face_detected`。
+3. HA 自动化发布 MQTT 到 `smartlab/alerts/tts`。
+4. RK1126B `smartlab_mqtt_audio_bridge.py` 订阅 MQTT，并用本地 `espeak` 通过 LF02 播放短提示。
+
+常用检查命令：
+
+```sh
+smartlabctl service status face --json
+smartlabctl service status voice --json
+tail -80 /tmp/smartlab-face.log
+tail -80 /tmp/smartlab-voice.log
+```
+
 ## 故障恢复流程
 
 1. 串口登录 RK1126B。
@@ -111,7 +129,7 @@ smartlabctl diag --json
 3. 如果 WiFi 错误，运行 `wifi-set` 写入新的 SSID、密码、固定 IP 和网关。
 4. 运行 `wifi-restart`，等待输出里出现新的 IP。
 5. 在 PC 上 ping `192.168.10.50`，确认恢复后再使用 SSH。
-6. 如果只是音箱或人脸服务异常，优先使用 `service restart audio` 或 `service restart face`。
+6. 如果只是音箱、人脸服务或播报桥异常，优先使用 `service restart audio`、`service restart face` 或 `service restart voice`。
 
 ## 文件位置
 
@@ -120,5 +138,7 @@ smartlabctl diag --json
 - WiFi 启动脚本：`/etc/init.d/S41smartlab-wifi`
 - 音频参数：`/etc/smartlab/audio.env`
 - 人脸参数：`/etc/smartlab/face.env`
+- 播报参数：`/etc/smartlab/voice.env`
 - 音频日志：`/tmp/smartlab-audio-init.log`
 - 人脸日志：`/tmp/smartlab-face.log`
+- 播报日志：`/tmp/smartlab-voice.log`

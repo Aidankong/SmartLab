@@ -30,6 +30,7 @@ FACE_DIR = Path("/opt/smartlab-face")
 VOICE_DIR = Path("/opt/smartlab-voice")
 FACE_SCRIPT = FACE_DIR / "smartlab_face_node.py"
 AUDIO_INIT = VOICE_DIR / "audio-init.sh"
+VOICE_BRIDGE = VOICE_DIR / "smartlab_mqtt_audio_bridge.py"
 FACE_LOG = Path("/tmp/smartlab-face.log")
 VOICE_LOG = Path("/tmp/smartlab-voice.log")
 
@@ -286,8 +287,26 @@ def process_lines():
     return result.stdout.splitlines()
 
 
+def process_cmdlines():
+    lines = []
+    proc = Path("/proc")
+    if not proc.exists():
+        return lines
+    for path in proc.iterdir():
+        if not path.name.isdigit():
+            continue
+        try:
+            raw = (path / "cmdline").read_bytes()
+        except OSError:
+            continue
+        text = raw.replace(b"\x00", b" ").decode("utf-8", errors="replace").strip()
+        if text:
+            lines.append(text)
+    return lines
+
+
 def process_running(pattern):
-    for line in process_lines():
+    for line in process_lines() + process_cmdlines():
         if pattern in line and "smartlabctl" not in line:
             return True
     return False
@@ -317,7 +336,12 @@ def service_status_one(name):
             "log_tail": tail_file("/tmp/smartlab-audio-init.log"),
         }
     if name == "voice":
-        return {"running": process_running("wyoming") or process_running("/opt/smartlab-voice/start.sh"), "log_tail": tail_file(VOICE_LOG)}
+        return {
+            "running": process_running("wyoming")
+            or process_running("/opt/smartlab-voice/start.sh")
+            or process_running("smartlab_mqtt_audio_bridge.py"),
+            "log_tail": tail_file(VOICE_LOG),
+        }
     return {"error": f"unknown service {name}"}
 
 
@@ -416,6 +440,7 @@ def restart_service_one(name):
                 return result
         kill_pattern("/opt/smartlab-voice/start.sh")
         kill_pattern("wyoming")
+        kill_pattern("smartlab_mqtt_audio_bridge.py")
         time.sleep(1)
         return start_voice()
 

@@ -68,6 +68,25 @@ network={
 
         self.assertTrue(status["running"])
 
+    def test_voice_service_running_when_mqtt_audio_bridge_is_running(self):
+        def fake_process_running(pattern):
+            return pattern == "smartlab_mqtt_audio_bridge.py"
+
+        with mock.patch.object(self.mod, "process_running", side_effect=fake_process_running), mock.patch.object(
+            self.mod, "tail_file", return_value=""
+        ):
+            status = self.mod.service_status_one("voice")
+
+        self.assertTrue(status["running"])
+
+    def test_process_running_checks_proc_cmdline_when_ps_is_truncated(self):
+        with mock.patch.object(self.mod, "process_lines", return_value=["1173 ? 00:00:00 python3"]), mock.patch.object(
+            self.mod, "process_cmdlines", return_value=["python3 /opt/smartlab-voice/smartlab_mqtt_audio_bridge.py"]
+        ):
+            running = self.mod.process_running("smartlab_mqtt_audio_bridge.py")
+
+        self.assertTrue(running)
+
     def test_face_set_updates_ha_webhook_poll_interval_and_masks_token(self):
         with tempfile.TemporaryDirectory() as tmpdir:
             self.mod.FACE_ENV = Path(tmpdir) / "face.env"
