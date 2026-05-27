@@ -16,7 +16,7 @@ automation:
           qos: 0
           retain: false
           payload: >-
-            {"kind":"face_known","name":{{ trigger.json.name | default("member") | tojson }},"message":{{ trigger.json.greeting | default("欢迎回来") | tojson }},"spoken_text":{{ ((trigger.json.name | default("成员")) ~ "，" ~ (trigger.json.greeting | default("欢迎回来"))) | tojson }}}
+            {"kind":"face_known","name":{{ trigger.json.name | default("member") | tojson }},"message":{{ trigger.json.greeting | default("欢迎回来") | tojson }},"spoken_text":{{ trigger.json.greeting | default("欢迎回来") | tojson }}}
       - service: persistent_notification.create
         data:
           title: "成员识别"

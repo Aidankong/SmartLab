@@ -95,7 +95,7 @@ class SmartLabMqttAudioBridgeTests(unittest.TestCase):
     def test_parser_defaults_to_piper_leading_silence(self):
         args = self.mod.build_parser().parse_args([])
 
-        self.assertEqual(args.piper_lead_silence_seconds, 0.45)
+        self.assertEqual(args.piper_lead_silence_seconds, 1.5)
 
     def test_build_espeak_command_uses_pulse_socket(self):
         command = self.mod.build_espeak_command("Smart Lab alert")

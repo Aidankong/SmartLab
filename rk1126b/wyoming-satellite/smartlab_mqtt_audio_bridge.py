@@ -24,7 +24,7 @@ DEFAULT_PIPER_BIN = "/opt/piper/runtime/piper"
 DEFAULT_PIPER_MODEL = "/opt/piper/voices/zh_CN-huayan-medium.onnx"
 DEFAULT_PIPER_ESPEAK_DATA = "/opt/piper/runtime/espeak-ng-data"
 DEFAULT_PULSE_SERVER = "unix:/tmp/pulse-socket"
-DEFAULT_PIPER_LEAD_SILENCE_SECONDS = 0.45
+DEFAULT_PIPER_LEAD_SILENCE_SECONDS = 1.5
 FALLBACK_MESSAGES = {
     "face_known": "欢迎回来",
     "face_unknown": "注意，检测到陌生人进入实验室",
