@@ -14,6 +14,7 @@ import socket
 import subprocess
 import tempfile
 import time
+import wave
 from pathlib import Path
 
 
@@ -23,6 +24,7 @@ DEFAULT_PIPER_BIN = "/opt/piper/runtime/piper"
 DEFAULT_PIPER_MODEL = "/opt/piper/voices/zh_CN-huayan-medium.onnx"
 DEFAULT_PIPER_ESPEAK_DATA = "/opt/piper/runtime/espeak-ng-data"
 DEFAULT_PULSE_SERVER = "unix:/tmp/pulse-socket"
+DEFAULT_PIPER_LEAD_SILENCE_SECONDS = 0.45
 FALLBACK_MESSAGES = {
     "face_known": "欢迎回来",
     "face_unknown": "注意，检测到陌生人进入实验室",
@@ -209,7 +211,22 @@ def piper_available(piper_bin, model):
     return Path(piper_bin).exists() and Path(model).exists()
 
 
+def add_leading_silence(source_file, output_file, seconds):
+    seconds = max(0.0, float(seconds or 0.0))
+    with wave.open(str(source_file), "rb") as source:
+        params = source.getparams()
+        frames = source.readframes(source.getnframes())
+
+    with wave.open(str(output_file), "wb") as output:
+        output.setparams(params)
+        if seconds > 0:
+            frame_count = int(params.framerate * seconds)
+            output.writeframes(b"\x00" * frame_count * params.nchannels * params.sampwidth)
+        output.writeframes(frames)
+
+
 def play_with_piper(message, args):
+    padded_file = None
     with tempfile.NamedTemporaryFile(prefix="smartlab-piper-", suffix=".wav", delete=False) as wav:
         output_file = wav.name
     try:
@@ -227,13 +244,21 @@ def play_with_piper(message, args):
         )
         play_env = os.environ.copy()
         play_env["PULSE_SERVER"] = args.pulse_server
-        subprocess.run(["paplay", output_file], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=20, check=True, env=play_env)
+        play_file = output_file
+        if args.piper_lead_silence_seconds > 0:
+            with tempfile.NamedTemporaryFile(prefix="smartlab-piper-padded-", suffix=".wav", delete=False) as wav:
+                padded_file = wav.name
+            add_leading_silence(output_file, padded_file, args.piper_lead_silence_seconds)
+            play_file = padded_file
+        subprocess.run(["paplay", play_file], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=20, check=True, env=play_env)
         return 0
     finally:
-        try:
-            os.unlink(output_file)
-        except OSError:
-            pass
+        for path in (output_file, padded_file):
+            if path:
+                try:
+                    os.unlink(path)
+                except OSError:
+                    pass
 
 
 def play_message(message, args, dry_run=False):
@@ -297,6 +322,11 @@ def build_parser():
     parser.add_argument("--piper-model", default=os.environ.get("PIPER_MODEL", DEFAULT_PIPER_MODEL))
     parser.add_argument("--piper-espeak-data", default=os.environ.get("PIPER_ESPEAK_DATA", DEFAULT_PIPER_ESPEAK_DATA))
     parser.add_argument("--piper-timeout", type=float, default=float(os.environ.get("PIPER_TIMEOUT", "30")))
+    parser.add_argument(
+        "--piper-lead-silence-seconds",
+        type=float,
+        default=float(os.environ.get("PIPER_LEAD_SILENCE_SECONDS", str(DEFAULT_PIPER_LEAD_SILENCE_SECONDS))),
+    )
     parser.add_argument("--pulse-server", default=os.environ.get("PULSE_SERVER", DEFAULT_PULSE_SERVER))
     parser.add_argument("--cooldown-seconds", type=float, default=float(os.environ.get("ALERT_COOLDOWN_SECONDS", "20")))
     parser.add_argument("--once", action="store_true")

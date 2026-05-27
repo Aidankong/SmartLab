@@ -92,6 +92,7 @@ TTS_ENGINE="piper"
 PIPER_BIN="/opt/piper/runtime/piper"
 PIPER_MODEL="/opt/piper/voices/zh_CN-huayan-medium.onnx"
 PIPER_ESPEAK_DATA="/opt/piper/runtime/espeak-ng-data"
+PIPER_LEAD_SILENCE_SECONDS="0.45"
 ALERT_COOLDOWN_SECONDS="20"
 EOF
     chmod 600 "${SMARTLAB_ETC}/voice.env"

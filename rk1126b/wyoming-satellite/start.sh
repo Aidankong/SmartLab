@@ -20,6 +20,7 @@ TTS_ENGINE="${TTS_ENGINE:-piper}"
 PIPER_BIN="${PIPER_BIN:-/opt/piper/runtime/piper}"
 PIPER_MODEL="${PIPER_MODEL:-/opt/piper/voices/zh_CN-huayan-medium.onnx}"
 PIPER_ESPEAK_DATA="${PIPER_ESPEAK_DATA:-/opt/piper/runtime/espeak-ng-data}"
+PIPER_LEAD_SILENCE_SECONDS="${PIPER_LEAD_SILENCE_SECONDS:-0.45}"
 ALERT_COOLDOWN_SECONDS="${ALERT_COOLDOWN_SECONDS:-20}"
 MIC_DEVICE="${MIC_DEVICE:-default}"
 SPEAKER_DEVICE="${SPEAKER_DEVICE:-default}"
@@ -50,6 +51,7 @@ if [ "${VOICE_MODE}" = "mqtt_alert" ]; then
         --piper-bin "${PIPER_BIN}" \
         --piper-model "${PIPER_MODEL}" \
         --piper-espeak-data "${PIPER_ESPEAK_DATA}" \
+        --piper-lead-silence-seconds "${PIPER_LEAD_SILENCE_SECONDS}" \
         --cooldown-seconds "${ALERT_COOLDOWN_SECONDS}"
 fi
 

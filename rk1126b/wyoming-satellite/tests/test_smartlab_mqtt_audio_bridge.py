@@ -1,5 +1,7 @@
 import importlib.util
+import tempfile
 import unittest
+import wave
 from pathlib import Path
 
 
@@ -67,6 +69,33 @@ class SmartLabMqttAudioBridgeTests(unittest.TestCase):
         self.assertIn("--model", command)
         self.assertIn("/opt/piper/voices/zh_CN-huayan-medium.onnx", command)
         self.assertIn("--espeak_data", command)
+
+    def test_add_leading_silence_prepends_quiet_frames(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            source = Path(tmp) / "source.wav"
+            padded = Path(tmp) / "padded.wav"
+            original_frames = b"\x01\x02" * 80
+            with wave.open(str(source), "wb") as wav:
+                wav.setnchannels(1)
+                wav.setsampwidth(2)
+                wav.setframerate(8000)
+                wav.writeframes(original_frames)
+
+            self.mod.add_leading_silence(source, padded, 0.01)
+
+            with wave.open(str(padded), "rb") as wav:
+                self.assertEqual(wav.getnchannels(), 1)
+                self.assertEqual(wav.getsampwidth(), 2)
+                self.assertEqual(wav.getframerate(), 8000)
+                self.assertEqual(wav.getnframes(), 160)
+                data = wav.readframes(wav.getnframes())
+            self.assertEqual(data[:160], b"\x00" * 160)
+            self.assertEqual(data[160:], original_frames)
+
+    def test_parser_defaults_to_piper_leading_silence(self):
+        args = self.mod.build_parser().parse_args([])
+
+        self.assertEqual(args.piper_lead_silence_seconds, 0.45)
 
     def test_build_espeak_command_uses_pulse_socket(self):
         command = self.mod.build_espeak_command("Smart Lab alert")
