@@ -1,6 +1,8 @@
 import importlib.util
 import json
+import tempfile
 import unittest
+from argparse import Namespace
 from pathlib import Path
 from unittest import mock
 
@@ -65,6 +67,31 @@ network={
             status = self.mod.service_status_one("face")
 
         self.assertTrue(status["running"])
+
+    def test_face_set_updates_ha_webhook_poll_interval_and_masks_token(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            self.mod.FACE_ENV = Path(tmpdir) / "face.env"
+            args = Namespace(
+                threshold=None,
+                poll=1,
+                poll_interval=2.5,
+                ha_webhook="http://192.168.10.136:8123/api/webhook/face_detected",
+                ha_token="secret-token",
+            )
+            restart = self.mod.CommandResult(["restart"], 0, "started", "")
+
+            with mock.patch.object(self.mod, "restart_service_one", return_value=restart):
+                result = self.mod.face_set(args)
+
+            env = self.mod.load_env(self.mod.FACE_ENV)
+            encoded = json.dumps(self.mod.sanitize(result), ensure_ascii=False)
+
+        self.assertEqual(env["FACE_POLL"], "1")
+        self.assertEqual(env["POLL_INTERVAL"], "2.5")
+        self.assertEqual(env["HA_WEBHOOK"], "http://192.168.10.136:8123/api/webhook/face_detected")
+        self.assertEqual(env["HA_TOKEN"], "secret-token")
+        self.assertNotIn("secret-token", encoded)
+        self.assertIn('"HA_TOKEN": "***"', encoded)
 
 
 if __name__ == "__main__":

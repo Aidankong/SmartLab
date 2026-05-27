@@ -212,6 +212,12 @@ def command_face_set(shell, args):
         parts.extend(["--threshold", str(args.threshold)])
     if args.poll is not None:
         parts.extend(["--poll", str(args.poll)])
+    if args.poll_interval is not None:
+        parts.extend(["--poll-interval", str(args.poll_interval)])
+    if args.ha_webhook:
+        parts.extend(["--ha-webhook", args.ha_webhook])
+    if args.ha_token:
+        parts.extend(["--ha-token", args.ha_token])
     payload = shell.run_json(parts)
     print_json_summary(payload)
     return payload
@@ -279,6 +285,9 @@ def build_parser():
     face = subparsers.add_parser("face-set")
     face.add_argument("--threshold", type=float)
     face.add_argument("--poll", type=int, choices=[0, 1])
+    face.add_argument("--poll-interval", type=float)
+    face.add_argument("--ha-webhook", default="")
+    face.add_argument("--ha-token", default="")
 
     return parser
 

@@ -48,6 +48,44 @@ class SerialConsoleTests(unittest.TestCase):
 
         self.assertEqual(shell.command_timeout, 45)
 
+    def test_face_set_passes_ha_webhook_and_poll_interval(self):
+        class FakeShell:
+            def __init__(self):
+                self.parts = None
+
+            def run_json(self, parts):
+                self.parts = parts
+                return {"ok": True}
+
+        args = self.mod.build_parser().parse_args(
+            [
+                "face-set",
+                "--poll",
+                "1",
+                "--poll-interval",
+                "2.5",
+                "--ha-webhook",
+                "http://192.168.10.136:8123/api/webhook/face_detected",
+            ]
+        )
+        shell = FakeShell()
+
+        self.mod.command_face_set(shell, args)
+
+        self.assertEqual(
+            shell.parts,
+            [
+                "face",
+                "set",
+                "--poll",
+                "1",
+                "--poll-interval",
+                "2.5",
+                "--ha-webhook",
+                "http://192.168.10.136:8123/api/webhook/face_detected",
+            ],
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

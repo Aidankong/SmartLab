@@ -47,6 +47,30 @@ class SerialGuiTests(unittest.TestCase):
 
         self.assertEqual(parts, ["audio", "set", "--sink-volume", "130%", "--capture", "0"])
 
+    def test_build_face_set_parts_includes_ha_webhook_and_poll_interval(self):
+        parts = self.mod.build_face_set_parts(
+            threshold="0.45",
+            poll=True,
+            ha_webhook="http://192.168.10.136:8123/api/webhook/face_detected",
+            poll_interval="2.5",
+        )
+
+        self.assertEqual(
+            parts,
+            [
+                "face",
+                "set",
+                "--threshold",
+                "0.45",
+                "--poll",
+                "1",
+                "--poll-interval",
+                "2.5",
+                "--ha-webhook",
+                "http://192.168.10.136:8123/api/webhook/face_detected",
+            ],
+        )
+
     def test_summarize_status_includes_core_modules(self):
         summary = self.mod.summarize_status(
             {
@@ -70,6 +94,12 @@ class SerialGuiTests(unittest.TestCase):
 
         self.assertIn("--password ***", text)
         self.assertNotIn("hidden", text)
+
+    def test_redact_command_parts_masks_ha_token_argument(self):
+        text = self.mod.redact_command_parts(["face", "set", "--ha-token", "secret"])
+
+        self.assertIn("--ha-token ***", text)
+        self.assertNotIn("secret", text)
 
 
 if __name__ == "__main__":

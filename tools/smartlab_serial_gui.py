@@ -36,12 +36,16 @@ def build_audio_set_parts(sink_volume="", mic_volume="", capture=None):
     return parts
 
 
-def build_face_set_parts(threshold="", poll=None):
+def build_face_set_parts(threshold="", poll=None, ha_webhook="", poll_interval=""):
     parts = ["face", "set"]
     if str(threshold).strip():
         parts.extend(["--threshold", str(threshold).strip()])
     if poll is not None:
         parts.extend(["--poll", "1" if bool(poll) else "0"])
+    if str(poll_interval).strip():
+        parts.extend(["--poll-interval", str(poll_interval).strip()])
+    if str(ha_webhook).strip():
+        parts.extend(["--ha-webhook", str(ha_webhook).strip()])
     return parts
 
 
@@ -54,7 +58,7 @@ def redact_command_parts(parts):
             mask_next = False
             continue
         redacted.append(str(part))
-        if str(part).lower() in {"--password", "--token"}:
+        if str(part).lower() in {"--password", "--token", "--ha-token"}:
             mask_next = True
     return " ".join(redacted)
 
@@ -109,6 +113,8 @@ class SmartLabSerialGUI:
         self.capture_var = tk.StringVar(value="54")
         self.threshold_var = tk.StringVar(value="0.45")
         self.poll_var = tk.BooleanVar(value=False)
+        self.poll_interval_var = tk.StringVar(value="1.0")
+        self.ha_webhook_var = tk.StringVar(value="http://192.168.10.136:8123/api/webhook/face_detected")
 
         self._build()
         self.root.after(100, self._drain_results)
@@ -195,7 +201,11 @@ class SmartLabSerialGUI:
         ttk.Label(face, text="识别阈值").grid(row=0, column=0, padx=6, pady=8)
         ttk.Entry(face, textvariable=self.threshold_var, width=12).grid(row=0, column=1, padx=6, pady=8)
         ttk.Checkbutton(face, text="启用轮询", variable=self.poll_var).grid(row=0, column=2, padx=6, pady=8)
-        ttk.Button(face, text="应用人脸参数", command=self.set_face).grid(row=0, column=3, padx=10, pady=8)
+        ttk.Label(face, text="轮询间隔").grid(row=0, column=3, padx=6, pady=8)
+        ttk.Entry(face, textvariable=self.poll_interval_var, width=10).grid(row=0, column=4, padx=6, pady=8)
+        ttk.Label(face, text="HA Webhook").grid(row=1, column=0, padx=6, pady=8)
+        ttk.Entry(face, textvariable=self.ha_webhook_var, width=62).grid(row=1, column=1, columnspan=4, sticky=tk.W, padx=6, pady=8)
+        ttk.Button(face, text="应用人脸参数", command=self.set_face).grid(row=1, column=5, padx=10, pady=8)
         return frame
 
     def _diag_tab(self, parent):
@@ -271,7 +281,14 @@ class SmartLabSerialGUI:
         self.run_board(build_audio_set_parts(self.sink_volume_var.get(), self.mic_volume_var.get(), self.capture_var.get()))
 
     def set_face(self):
-        self.run_board(build_face_set_parts(self.threshold_var.get(), self.poll_var.get()))
+        self.run_board(
+            build_face_set_parts(
+                self.threshold_var.get(),
+                self.poll_var.get(),
+                self.ha_webhook_var.get(),
+                self.poll_interval_var.get(),
+            )
+        )
 
     def _drain_results(self):
         try:

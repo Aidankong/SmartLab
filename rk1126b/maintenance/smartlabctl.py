@@ -454,6 +454,12 @@ def face_set(args):
         env["SIMILARITY_THRESHOLD"] = str(args.threshold)
     if args.poll is not None:
         env["FACE_POLL"] = str(args.poll)
+    if args.poll_interval is not None:
+        env["POLL_INTERVAL"] = str(args.poll_interval)
+    if args.ha_webhook is not None:
+        env["HA_WEBHOOK"] = args.ha_webhook
+    if args.ha_token is not None:
+        env["HA_TOKEN"] = args.ha_token
     write_env(FACE_ENV, env)
     restart = restart_service_one("face")
     return {"ok": restart.ok, "face": env, "restart": restart.as_dict()}
@@ -580,6 +586,9 @@ def build_parser():
     face_set_parser = face_sub.add_parser("set")
     face_set_parser.add_argument("--threshold", type=float)
     face_set_parser.add_argument("--poll", type=int, choices=[0, 1])
+    face_set_parser.add_argument("--poll-interval", type=float)
+    face_set_parser.add_argument("--ha-webhook")
+    face_set_parser.add_argument("--ha-token")
     add_json_flag(face_set_parser)
 
     return parser
