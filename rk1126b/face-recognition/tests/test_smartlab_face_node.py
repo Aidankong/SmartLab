@@ -352,6 +352,57 @@ class SmartLabFaceNodeTests(unittest.TestCase):
         self.assertEqual(content_type, "image/jpeg")
         self.assertEqual(error["error"], "image not found")
 
+    def test_maintenance_http_status_and_voice_restart_proxy_to_smartlabctl(self):
+        node = load_module()
+        commands = []
+
+        def fake_run(args, timeout=30):
+            commands.append((args, timeout))
+            if args == ["status", "--json"]:
+                return {"ok": True, "wifi": {"ip": "192.168.10.50/24"}}
+            if args == ["service", "restart", "voice", "--json"]:
+                return {"ok": True, "restarted": {"voice": {"ok": True}}}
+            raise AssertionError(args)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            data_dir = Path(tmp)
+            store = node.FaceStore(data_dir, threshold=0.75)
+            original = node.run_smartlabctl_json
+            node.run_smartlabctl_json = fake_run
+            try:
+                with FaceHttpServer(node, store, data_dir) as base_url:
+                    status = http_json(f"{base_url}/api/maintenance/status")
+                    restarted = http_json(f"{base_url}/api/maintenance/service/restart", {"module": "voice"})
+            finally:
+                node.run_smartlabctl_json = original
+
+        self.assertTrue(status["ok"])
+        self.assertTrue(restarted["ok"])
+        self.assertEqual(commands[0][0], ["status", "--json"])
+        self.assertEqual(commands[1][0], ["service", "restart", "voice", "--json"])
+
+    def test_maintenance_http_face_restart_is_scheduled_after_response(self):
+        node = load_module()
+        scheduled = []
+
+        def fake_schedule(args):
+            scheduled.append(args)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            data_dir = Path(tmp)
+            store = node.FaceStore(data_dir, threshold=0.75)
+            original = node.schedule_smartlabctl
+            node.schedule_smartlabctl = fake_schedule
+            try:
+                with FaceHttpServer(node, store, data_dir) as base_url:
+                    payload = http_json(f"{base_url}/api/maintenance/service/restart", {"module": "face"})
+            finally:
+                node.schedule_smartlabctl = original
+
+        self.assertTrue(payload["ok"])
+        self.assertTrue(payload["scheduled"])
+        self.assertEqual(scheduled, [["service", "restart", "face", "--json"]])
+
 
 if __name__ == "__main__":
     unittest.main()

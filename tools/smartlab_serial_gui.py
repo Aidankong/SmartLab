@@ -74,6 +74,17 @@ def face_channel_label(http_available=False, serial_available=False):
     return "离线"
 
 
+def board_http_command(parts):
+    parts = [str(part) for part in parts]
+    if parts == ["status"]:
+        return ("maintenance_status", [])
+    if len(parts) == 3 and parts[0] == "service" and parts[1] == "status" and parts[2] in {"face", "audio", "voice", "all"}:
+        return ("service_status", [parts[2]])
+    if len(parts) == 3 and parts[0] == "service" and parts[1] == "restart" and parts[2] in {"face", "audio", "voice", "all"}:
+        return ("service_restart", [parts[2]])
+    return None
+
+
 def redact_command_parts(parts):
     redacted = []
     mask_next = False
@@ -348,18 +359,33 @@ class SmartLabSerialGUI:
         return self.shell
 
     def run_board(self, parts, summarize=False):
-        shell = self.require_shell()
-        if shell is None:
-            return
         if self.command_running:
             messagebox.showinfo("正在执行", "上一条串口命令还没有结束。")
+            return
+        shell = self.shell
+        http_command = None if shell is not None else board_http_command(parts)
+        if shell is None and http_command is None:
+            messagebox.showwarning("未连接", "请先连接串口。")
             return
         self.command_running = True
         self.busy_var.set("执行中...")
 
         def worker():
             try:
-                payload = shell.run_json(parts)
+                if shell is not None:
+                    payload = shell.run_json(parts)
+                    self.results.put(("ok", parts, payload, summarize))
+                    return
+                method, args = http_command
+                client = FaceHttpClient(self.face_api_var.get().strip())
+                if method == "maintenance_status":
+                    payload = client.maintenance_status()
+                elif method == "service_status":
+                    payload = client.service_status(args[0])
+                elif method == "service_restart":
+                    payload = client.restart_service(args[0])
+                else:
+                    raise FaceClientError("unsupported HTTP maintenance command")
                 self.results.put(("ok", parts, payload, summarize))
             except Exception as exc:
                 self.results.put(("error", parts, exc, summarize))

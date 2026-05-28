@@ -59,6 +59,15 @@ class FaceHttpClient:
     def apply_annotations(self, items):
         return self.request_json("/api/faces/annotations/apply", method="POST", payload={"items": list(items)})
 
+    def maintenance_status(self):
+        return self.request_json("/api/maintenance/status")
+
+    def service_status(self, module="all"):
+        return self.request_json("/api/maintenance/service/status", query={"module": str(module or "all")})
+
+    def restart_service(self, module):
+        return self.request_json("/api/maintenance/service/restart", method="POST", payload={"module": str(module)})
+
 
 class FaceSerialClient:
     def __init__(self, shell):

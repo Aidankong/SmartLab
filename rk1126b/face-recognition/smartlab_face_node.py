@@ -13,6 +13,7 @@ import logging
 import os
 import re
 import shutil
+import subprocess
 import sys
 import threading
 import time
@@ -39,6 +40,7 @@ except ImportError:  # Allows unit tests on hosts without OpenCV.
 LOG = logging.getLogger("smartlab-face-node")
 DEFAULT_DATA_DIR = Path(os.environ.get("DATA_DIR", "/opt/smartlab-face/data"))
 DEFAULT_MODEL_DIR = Path(os.environ.get("MODEL_DIR", "/opt/smartlab-face/models"))
+SMARTLABCTL = Path(os.environ.get("SMARTLABCTL", "/usr/local/bin/smartlabctl"))
 
 
 def parse_camera_device(value):
@@ -103,6 +105,58 @@ def cosine_similarity(a, b):
 def safe_name(name):
     cleaned = re.sub(r"[^A-Za-z0-9_.-]+", "_", name.strip())
     return cleaned or "person"
+
+
+def extract_json_object(text):
+    """Extract the first complete JSON object from command output."""
+    if not text:
+        raise ValueError("empty command output")
+    start = text.find("{")
+    if start < 0:
+        raise ValueError("JSON object not found")
+    decoder = json.JSONDecoder()
+    payload, _end = decoder.raw_decode(text[start:])
+    if not isinstance(payload, dict):
+        raise ValueError("JSON output must be an object")
+    return payload
+
+
+def run_smartlabctl_json(args, timeout=30):
+    command = [str(SMARTLABCTL), *list(args)]
+    try:
+        completed = subprocess.run(
+            command,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            timeout=timeout,
+            check=False,
+        )
+    except FileNotFoundError:
+        return {"ok": False, "error": "smartlabctl not found"}
+    except subprocess.TimeoutExpired:
+        return {"ok": False, "error": "smartlabctl timed out", "args": list(args)}
+
+    try:
+        payload = extract_json_object(completed.stdout)
+    except (TypeError, ValueError, json.JSONDecodeError) as exc:
+        return {
+            "ok": False,
+            "error": f"invalid smartlabctl JSON: {exc}",
+            "returncode": completed.returncode,
+            "stderr": completed.stderr.strip(),
+        }
+    if completed.returncode != 0 and "ok" not in payload:
+        payload["ok"] = False
+    return payload
+
+
+def schedule_smartlabctl(args):
+    def worker():
+        time.sleep(0.75)
+        run_smartlabctl_json(args, timeout=60)
+
+    threading.Thread(target=worker, daemon=True).start()
 
 
 class FaceStore:
@@ -826,6 +880,19 @@ def make_handler(camera, detector, recognizer, store, data_dir):
                 self.send_json({"ok": True, "people": store.people_summary()})
                 return
 
+            if parsed.path == "/api/maintenance/status":
+                self.send_json(run_smartlabctl_json(["status", "--json"], timeout=30))
+                return
+
+            if parsed.path == "/api/maintenance/service/status":
+                query = urllib.parse.parse_qs(parsed.query)
+                module = query.get("module", ["all"])[0]
+                if module not in {"face", "audio", "voice", "all"}:
+                    self.send_error_json(400, "invalid module")
+                    return
+                self.send_json(run_smartlabctl_json(["service", "status", module, "--json"], timeout=30))
+                return
+
             match = re.fullmatch(r"/api/faces/events/([^/]+)/(thumb|image)", parsed.path)
             if match:
                 event_id = urllib.parse.unquote(match.group(1))
@@ -866,6 +933,22 @@ def make_handler(camera, detector, recognizer, store, data_dir):
                         self.send_json(preview_face_annotations(event_store, items))
                     else:
                         self.send_json(apply_face_annotations(event_store, store, items))
+                except Exception as exc:  # noqa: BLE001 - HTTP boundary should return JSON.
+                    self.send_error_json(400, str(exc))
+                return
+
+            if parsed.path == "/api/maintenance/service/restart":
+                try:
+                    payload = json.loads(body.decode("utf-8") or "{}")
+                    module = str(payload.get("module", "")).strip()
+                    if module not in {"face", "audio", "voice", "all"}:
+                        raise ValueError("invalid module")
+                    args = ["service", "restart", module, "--json"]
+                    if module in {"face", "all"}:
+                        schedule_smartlabctl(args)
+                        self.send_json({"ok": True, "scheduled": True, "module": module})
+                    else:
+                        self.send_json(run_smartlabctl_json(args, timeout=60))
                 except Exception as exc:  # noqa: BLE001 - HTTP boundary should return JSON.
                     self.send_error_json(400, str(exc))
                 return

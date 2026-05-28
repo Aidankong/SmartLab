@@ -78,6 +78,27 @@ class SmartLabFaceClientTests(unittest.TestCase):
         self.assertEqual(captured["url"], "http://board:5000/api/faces/annotations/apply")
         self.assertEqual(captured["body"], {"items": items})
 
+    def test_http_client_reads_maintenance_status_and_restarts_service(self):
+        captured = []
+
+        def fake_urlopen(request, timeout):
+            captured.append((request.full_url, request.get_method(), request.data))
+            if request.full_url.endswith("/api/maintenance/status"):
+                return FakeHttpResponse(b'{"ok":true,"wifi":{"ip":"192.168.10.50/24"}}')
+            body = json.loads(request.data.decode("utf-8"))
+            self.assertEqual(body, {"module": "voice"})
+            return FakeHttpResponse(b'{"ok":true,"module":"voice"}')
+
+        client = self.mod.FaceHttpClient("http://board:5000")
+        with mock.patch.object(self.mod.urllib.request, "urlopen", side_effect=fake_urlopen):
+            status = client.maintenance_status()
+            restart = client.restart_service("voice")
+
+        self.assertTrue(status["ok"])
+        self.assertTrue(restart["ok"])
+        self.assertEqual(captured[0][:2], ("http://board:5000/api/maintenance/status", "GET"))
+        self.assertEqual(captured[1][:2], ("http://board:5000/api/maintenance/service/restart", "POST"))
+
     def test_serial_client_uses_smartlabctl_parts_and_decodes_thumb(self):
         shell = FakeShell()
         client = self.mod.FaceSerialClient(shell)

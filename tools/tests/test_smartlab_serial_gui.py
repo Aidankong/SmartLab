@@ -86,6 +86,12 @@ class SerialGuiTests(unittest.TestCase):
         self.assertEqual(self.mod.face_channel_label(http_available=False, serial_available=True), "串口")
         self.assertEqual(self.mod.face_channel_label(http_available=False, serial_available=False), "离线")
 
+    def test_board_http_support_maps_status_and_services_only(self):
+        self.assertEqual(self.mod.board_http_command(["status"]), ("maintenance_status", []))
+        self.assertEqual(self.mod.board_http_command(["service", "status", "all"]), ("service_status", ["all"]))
+        self.assertEqual(self.mod.board_http_command(["service", "restart", "voice"]), ("service_restart", ["voice"]))
+        self.assertIsNone(self.mod.board_http_command(["wifi", "restart"]))
+
     def test_summarize_status_includes_core_modules(self):
         summary = self.mod.summarize_status(
             {

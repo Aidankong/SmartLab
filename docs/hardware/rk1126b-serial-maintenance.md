@@ -43,6 +43,24 @@ python tools\smartlab_serial_gui.py --port COM7 --baud 1500000 --command-timeout
 
 上位机不保存 WiFi 密码。密码只通过当前串口会话发送到板端。
 
+## WiFi 优先维护模式
+
+RK1126B 当前推荐固定地址为 `192.168.10.50/24`，网关为 `192.168.10.1`。只要 1126B 已经连上同一局域网，并且 `smartlab-face` 的 HTTP API 正常，上位机即使没有连接串口，也可以通过默认地址 `http://192.168.10.50:5000` 执行以下操作：
+
+- 读取完整状态：`GET /api/maintenance/status`
+- 查看服务状态：`GET /api/maintenance/service/status?module=all`
+- 重启 `audio`、`voice`、`face`、`all`：`POST /api/maintenance/service/restart`
+- 人脸事件查看、缩略图加载和标注同步
+
+仍然需要串口的操作：
+
+- 写入或重启 WiFi 配置
+- 修改音频、人脸识别、HA webhook 等持久参数
+- 一键诊断导出
+- WiFi/HTTP 完全不可用时的救援
+
+原因是 WiFi 配置和关键参数一旦写错，HTTP 通道可能立刻断开；第一版保留串口作为这些操作的确认通道。
+
 ## 命令行兜底
 
 查看板端状态：
