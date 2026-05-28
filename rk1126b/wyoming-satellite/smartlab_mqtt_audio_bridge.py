@@ -311,7 +311,7 @@ def run_bridge(args):
 
 def build_parser():
     parser = argparse.ArgumentParser(description="SmartLab MQTT alert audio bridge")
-    parser.add_argument("--host", default=os.environ.get("MQTT_HOST", "192.168.10.136"))
+    parser.add_argument("--host", default=os.environ.get("MQTT_HOST", "192.168.10.55"))
     parser.add_argument("--port", type=int, default=int(os.environ.get("MQTT_PORT", "1883")))
     parser.add_argument("--topic", default=os.environ.get("MQTT_TOPIC", DEFAULT_TOPIC))
     parser.add_argument("--client-id", default=os.environ.get("MQTT_CLIENT_ID", ""))

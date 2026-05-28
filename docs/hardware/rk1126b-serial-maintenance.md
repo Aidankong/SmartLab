@@ -99,7 +99,7 @@ smartlabctl wifi restart --json
 smartlabctl service status all --json
 smartlabctl service restart audio --json
 smartlabctl audio set --sink-volume 130% --mic-volume 110% --capture 54 --json
-smartlabctl face set --threshold 0.45 --poll 1 --poll-interval 1.0 --ha-webhook http://192.168.10.136:8123/api/webhook/face_detected --json
+smartlabctl face set --threshold 0.45 --poll 1 --poll-interval 1.0 --ha-webhook http://192.168.10.55:8123/api/webhook/face_detected --json
 smartlabctl face events --status unknown --limit 20 --json
 smartlabctl face people --json
 smartlabctl face thumb --event-id <事件ID> --json

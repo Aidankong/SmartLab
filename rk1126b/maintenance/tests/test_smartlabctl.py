@@ -107,7 +107,7 @@ network={
                 threshold=None,
                 poll=1,
                 poll_interval=2.5,
-                ha_webhook="http://192.168.10.136:8123/api/webhook/face_detected",
+                ha_webhook="http://192.168.10.55:8123/api/webhook/face_detected",
                 ha_token="secret-token",
             )
             restart = self.mod.CommandResult(["restart"], 0, "started", "")
@@ -120,7 +120,7 @@ network={
 
         self.assertEqual(env["FACE_POLL"], "1")
         self.assertEqual(env["POLL_INTERVAL"], "2.5")
-        self.assertEqual(env["HA_WEBHOOK"], "http://192.168.10.136:8123/api/webhook/face_detected")
+        self.assertEqual(env["HA_WEBHOOK"], "http://192.168.10.55:8123/api/webhook/face_detected")
         self.assertEqual(env["HA_TOKEN"], "secret-token")
         self.assertNotIn("secret-token", encoded)
         self.assertIn('"HA_TOKEN": "***"', encoded)

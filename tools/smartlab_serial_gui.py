@@ -139,7 +139,7 @@ class SmartLabSerialGUI:
         self.threshold_var = tk.StringVar(value="0.45")
         self.poll_var = tk.BooleanVar(value=False)
         self.poll_interval_var = tk.StringVar(value="1.0")
-        self.ha_webhook_var = tk.StringVar(value="http://192.168.10.136:8123/api/webhook/face_detected")
+        self.ha_webhook_var = tk.StringVar(value="http://192.168.10.55:8123/api/webhook/face_detected")
         self.face_api_var = tk.StringVar(value="http://192.168.10.50:5000")
         self.face_filter_var = tk.StringVar(value="unknown")
         self.face_channel_var = tk.StringVar(value="离线")

@@ -85,7 +85,7 @@ if [ ! -f "${SMARTLAB_ETC}/voice.env" ]; then
     cat > "${SMARTLAB_ETC}/voice.env" <<'EOF'
 # SmartLab voice defaults. start.sh reads this file when available.
 VOICE_MODE="mqtt_alert"
-MQTT_HOST="192.168.10.136"
+MQTT_HOST="192.168.10.55"
 MQTT_PORT="1883"
 MQTT_TOPIC="smartlab/alerts/tts"
 TTS_ENGINE="piper"

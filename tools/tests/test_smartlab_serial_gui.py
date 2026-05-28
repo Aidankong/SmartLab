@@ -51,7 +51,7 @@ class SerialGuiTests(unittest.TestCase):
         parts = self.mod.build_face_set_parts(
             threshold="0.45",
             poll=True,
-            ha_webhook="http://192.168.10.136:8123/api/webhook/face_detected",
+            ha_webhook="http://192.168.10.55:8123/api/webhook/face_detected",
             poll_interval="2.5",
         )
 
@@ -67,7 +67,7 @@ class SerialGuiTests(unittest.TestCase):
                 "--poll-interval",
                 "2.5",
                 "--ha-webhook",
-                "http://192.168.10.136:8123/api/webhook/face_detected",
+                "http://192.168.10.55:8123/api/webhook/face_detected",
             ],
         )
 

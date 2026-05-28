@@ -65,7 +65,7 @@ class SerialConsoleTests(unittest.TestCase):
                 "--poll-interval",
                 "2.5",
                 "--ha-webhook",
-                "http://192.168.10.136:8123/api/webhook/face_detected",
+                "http://192.168.10.55:8123/api/webhook/face_detected",
             ]
         )
         shell = FakeShell()
@@ -82,7 +82,7 @@ class SerialConsoleTests(unittest.TestCase):
                 "--poll-interval",
                 "2.5",
                 "--ha-webhook",
-                "http://192.168.10.136:8123/api/webhook/face_detected",
+                "http://192.168.10.55:8123/api/webhook/face_detected",
             ],
         )
 
