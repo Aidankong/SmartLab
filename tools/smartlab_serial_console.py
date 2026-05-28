@@ -210,6 +210,16 @@ def command_face_set(shell, args):
     parts = ["face", "set"]
     if args.threshold is not None:
         parts.extend(["--threshold", str(args.threshold)])
+    if getattr(args, "detector_threshold", None) is not None:
+        parts.extend(["--detector-threshold", str(args.detector_threshold)])
+    if getattr(args, "min_face_size", None) is not None:
+        parts.extend(["--min-face-size", str(args.min_face_size)])
+    if getattr(args, "min_blur", None) is not None:
+        parts.extend(["--min-blur", str(args.min_blur)])
+    if getattr(args, "brightness_min", None) is not None:
+        parts.extend(["--brightness-min", str(args.brightness_min)])
+    if getattr(args, "brightness_max", None) is not None:
+        parts.extend(["--brightness-max", str(args.brightness_max)])
     if args.poll is not None:
         parts.extend(["--poll", str(args.poll)])
     if args.poll_interval is not None:
@@ -284,6 +294,11 @@ def build_parser():
 
     face = subparsers.add_parser("face-set")
     face.add_argument("--threshold", type=float)
+    face.add_argument("--detector-threshold", type=float)
+    face.add_argument("--min-face-size", type=int)
+    face.add_argument("--min-blur", type=float)
+    face.add_argument("--brightness-min", type=float)
+    face.add_argument("--brightness-max", type=float)
     face.add_argument("--poll", type=int, choices=[0, 1])
     face.add_argument("--poll-interval", type=float)
     face.add_argument("--ha-webhook", default="")

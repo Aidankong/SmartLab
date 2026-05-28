@@ -50,6 +50,11 @@ class SerialGuiTests(unittest.TestCase):
     def test_build_face_set_parts_includes_ha_webhook_and_poll_interval(self):
         parts = self.mod.build_face_set_parts(
             threshold="0.45",
+            detector_threshold="0.88",
+            min_face_size="64",
+            min_blur="12.5",
+            brightness_min="25",
+            brightness_max="230",
             poll=True,
             ha_webhook="http://192.168.10.55:8123/api/webhook/face_detected",
             poll_interval="2.5",
@@ -62,6 +67,16 @@ class SerialGuiTests(unittest.TestCase):
                 "set",
                 "--threshold",
                 "0.45",
+                "--detector-threshold",
+                "0.88",
+                "--min-face-size",
+                "64",
+                "--min-blur",
+                "12.5",
+                "--brightness-min",
+                "25",
+                "--brightness-max",
+                "230",
                 "--poll",
                 "1",
                 "--poll-interval",
@@ -117,6 +132,11 @@ class SerialGuiTests(unittest.TestCase):
     def test_build_direct_annotation_item_requires_person_for_assignment(self):
         with self.assertRaises(ValueError):
             self.mod.build_direct_annotation_item("event-1", "assign_existing", existing_person="", new_person="", greeting="")
+
+    def test_build_direct_annotation_item_marks_false_positive_without_person(self):
+        item = self.mod.build_direct_annotation_item("event-1", "mark_false_positive", existing_person="", new_person="", greeting="")
+
+        self.assertEqual(item, {"event_id": "event-1", "action": "mark_false_positive"})
 
     def test_face_channel_label_prefers_http_then_serial(self):
         self.assertEqual(self.mod.face_channel_label(http_available=True, serial_available=True), "HTTP")

@@ -138,6 +138,7 @@ HTTP 是主路径，用于快速拉取列表、图片和批量提交。串口是
 - `reassign`
 - `keep_unknown`
 - `delete_event`
+- `mark_false_positive`
 
 ## 串口应急接口
 
@@ -149,6 +150,7 @@ HTTP 是主路径，用于快速拉取列表、图片和批量提交。串口是
 - `smartlabctl face people --json`
 - `smartlabctl face thumb --event-id <id> --json`
 - `smartlabctl face annotate --event-id <id> --action assign_existing --person Aidan --json`
+- `smartlabctl face annotate --event-id <id> --action mark_false_positive --json`
 - `smartlabctl face apply --items-json '[...]' --json`
 - `smartlabctl face reload --json`
 
@@ -180,6 +182,8 @@ HTTP 是主路径，用于快速拉取列表、图片和批量提交。串口是
 - 样本写入前进行基础质量检查：人脸框大小、模糊度、亮度、embedding 是否有效。
 - 匹配时对每个人的多个样本取最高相似度，避免单一模板无法覆盖现场变化。
 - 后续可增加样本权重、中心向量、离群样本检测和自动建议合并。
+
+补充：为降低“非人脸缩略图”进入队列的概率，板端识别前增加 `FaceQualityGate`。它按检测置信度、最小人脸尺寸、宽高比、亮度和清晰度过滤候选；被过滤的候选只返回在 `filtered` 摘要里，不保存事件。已经保存的误检可在上位机标为 `false_positive`，不会写入已知人员库。
 
 ## 错误处理
 

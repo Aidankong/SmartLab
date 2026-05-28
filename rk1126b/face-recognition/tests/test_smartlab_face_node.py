@@ -35,7 +35,16 @@ class FakeDetector:
     yunet_path = None
 
     def detect(self, _image):
-        return [{"box": [0, 0, 10, 10], "confidence": 0.9}]
+        return [{"box": [0, 0, 80, 80], "confidence": 0.9}]
+
+
+class MixedQualityDetector(FakeDetector):
+    def detect(self, _image):
+        return [
+            {"box": [0, 0, 80, 80], "confidence": 0.60},
+            {"box": [10, 10, 28, 80], "confidence": 0.95},
+            {"box": [20, 20, 90, 95], "confidence": 0.96},
+        ]
 
 
 class FakeRecognizer:
@@ -196,6 +205,60 @@ class SmartLabFaceNodeTests(unittest.TestCase):
         self.assertEqual(person["spoken_text"], "")
         self.assertEqual(person["message"], "注意，检测到陌生人")
 
+    def test_face_quality_gate_rejects_low_confidence_and_tiny_boxes(self):
+        node = load_module()
+
+        image = np.full((120, 120, 3), 128, dtype=np.uint8)
+        gate = node.FaceQualityGate(
+            min_detector_confidence=0.85,
+            min_face_width=40,
+            min_face_height=40,
+            min_brightness=0,
+            max_brightness=255,
+            min_blur_score=0,
+        )
+
+        low_confidence = gate.evaluate(image, {"box": [0, 0, 80, 80], "confidence": 0.60})
+        tiny_face = gate.evaluate(image, {"box": [0, 0, 25, 80], "confidence": 0.95})
+        accepted = gate.evaluate(image, {"box": [20, 20, 90, 95], "confidence": 0.96})
+
+        self.assertFalse(low_confidence["accepted"])
+        self.assertEqual(low_confidence["reason"], "detector_confidence")
+        self.assertFalse(tiny_face["accepted"])
+        self.assertEqual(tiny_face["reason"], "face_size")
+        self.assertTrue(accepted["accepted"])
+
+    def test_recognize_image_filters_low_quality_faces_before_saving_events(self):
+        node = load_module()
+
+        with tempfile.TemporaryDirectory() as tmp:
+            data_dir = Path(tmp)
+            store = node.FaceStore(data_dir, threshold=0.75)
+            gate = node.FaceQualityGate(
+                min_detector_confidence=0.85,
+                min_face_width=40,
+                min_face_height=40,
+                min_brightness=0,
+                max_brightness=255,
+                min_blur_score=0,
+            )
+
+            result = node.recognize_image(
+                np.full((120, 120, 3), 128, dtype=np.uint8),
+                MixedQualityDetector(),
+                FakeRecognizer(),
+                store,
+                data_dir,
+                quality_gate=gate,
+            )
+            saved_events = node.FaceEventStore(data_dir).list_events(status="unknown", limit=10)
+
+        self.assertEqual(result["faces"], 3)
+        self.assertEqual(len(result["recognized"]), 1)
+        self.assertEqual(len(result["filtered"]), 2)
+        self.assertEqual([item["reason"] for item in result["filtered"]], ["detector_confidence", "face_size"])
+        self.assertEqual(len(saved_events), 1)
+
     def test_find_cascade_path_prefers_env_then_models_dir(self):
         node = load_module()
 
@@ -306,6 +369,30 @@ class SmartLabFaceNodeTests(unittest.TestCase):
             self.assertTrue(result["ok"])
             self.assertEqual(events.get_event("event-keep")["classification"], "ignored")
             self.assertEqual(events.get_event("event-delete")["classification"], "deleted")
+            self.assertEqual(store.people_summary(), [])
+
+    def test_face_event_store_mark_false_positive_does_not_add_samples(self):
+        node = load_module()
+
+        with tempfile.TemporaryDirectory() as tmp:
+            data_dir = Path(tmp)
+            store = node.FaceStore(data_dir, threshold=0.75)
+            events = node.FaceEventStore(data_dir)
+            events.add_event(
+                image=None,
+                face={"box": [0, 0, 10, 10], "confidence": 0.8},
+                embedding=np.array([1.0, 0.0], dtype=np.float32),
+                match={"name": "unknown", "confidence": -1.0, "is_known": False, "greeting": ""},
+                source="test",
+                event_id="event-false",
+            )
+
+            preview = node.preview_face_annotations(events, [{"event_id": "event-false", "action": "mark_false_positive"}])
+            result = node.apply_face_annotations(events, store, [{"event_id": "event-false", "action": "mark_false_positive"}])
+
+            self.assertTrue(preview["ok"])
+            self.assertTrue(result["ok"])
+            self.assertEqual(events.get_event("event-false")["classification"], "false_positive")
             self.assertEqual(store.people_summary(), [])
 
     def test_face_http_management_routes_list_events_people_and_health(self):

@@ -41,6 +41,13 @@ LOG = logging.getLogger("smartlab-face-node")
 DEFAULT_DATA_DIR = Path(os.environ.get("DATA_DIR", "/opt/smartlab-face/data"))
 DEFAULT_MODEL_DIR = Path(os.environ.get("MODEL_DIR", "/opt/smartlab-face/models"))
 SMARTLABCTL = Path(os.environ.get("SMARTLABCTL", "/usr/local/bin/smartlabctl"))
+DEFAULT_DETECTOR_THRESHOLD = 0.85
+DEFAULT_MIN_FACE_SIZE = 48
+DEFAULT_MIN_FACE_ASPECT = 0.45
+DEFAULT_MAX_FACE_ASPECT = 2.2
+DEFAULT_MIN_BRIGHTNESS = 0.0
+DEFAULT_MAX_BRIGHTNESS = 255.0
+DEFAULT_MIN_BLUR_SCORE = 0.0
 
 
 def parse_camera_device(value):
@@ -412,10 +419,11 @@ class FaceStore:
 
 
 class FaceDetector:
-    def __init__(self, cascade_path=None, yunet_path=None, input_size=(640, 480)):
+    def __init__(self, cascade_path=None, yunet_path=None, input_size=(640, 480), score_threshold=DEFAULT_DETECTOR_THRESHOLD):
         self.cascade_path = Path(cascade_path) if cascade_path else None
         self.yunet_path = Path(yunet_path) if yunet_path else None
         self.input_size = tuple(int(v) for v in input_size)
+        self.score_threshold = float(score_threshold)
         self.cascade = None
         self.yunet = None
         self.backend = "none"
@@ -426,7 +434,7 @@ class FaceDetector:
                     str(self.yunet_path),
                     "",
                     self.input_size,
-                    score_threshold=0.7,
+                    score_threshold=self.score_threshold,
                     nms_threshold=0.3,
                     top_k=5000,
                 )
@@ -624,6 +632,106 @@ def face_quality(image, box):
     return quality
 
 
+def _env_float(name, default):
+    try:
+        return float(os.environ.get(name, default))
+    except (TypeError, ValueError):
+        return float(default)
+
+
+def _env_int(name, default):
+    try:
+        return int(float(os.environ.get(name, default)))
+    except (TypeError, ValueError):
+        return int(default)
+
+
+class FaceQualityGate:
+    def __init__(
+        self,
+        min_detector_confidence=DEFAULT_DETECTOR_THRESHOLD,
+        min_face_width=DEFAULT_MIN_FACE_SIZE,
+        min_face_height=DEFAULT_MIN_FACE_SIZE,
+        min_aspect_ratio=DEFAULT_MIN_FACE_ASPECT,
+        max_aspect_ratio=DEFAULT_MAX_FACE_ASPECT,
+        min_brightness=DEFAULT_MIN_BRIGHTNESS,
+        max_brightness=DEFAULT_MAX_BRIGHTNESS,
+        min_blur_score=DEFAULT_MIN_BLUR_SCORE,
+    ):
+        self.min_detector_confidence = float(min_detector_confidence)
+        self.min_face_width = int(min_face_width)
+        self.min_face_height = int(min_face_height)
+        self.min_aspect_ratio = float(min_aspect_ratio)
+        self.max_aspect_ratio = float(max_aspect_ratio)
+        self.min_brightness = float(min_brightness)
+        self.max_brightness = float(max_brightness)
+        self.min_blur_score = float(min_blur_score)
+
+    @classmethod
+    def from_env(cls):
+        detector_threshold = _env_float("FACE_DETECTOR_THRESHOLD", DEFAULT_DETECTOR_THRESHOLD)
+        return cls(
+            min_detector_confidence=_env_float("FACE_MIN_DETECTOR_CONFIDENCE", detector_threshold),
+            min_face_width=_env_int("FACE_MIN_FACE_WIDTH", DEFAULT_MIN_FACE_SIZE),
+            min_face_height=_env_int("FACE_MIN_FACE_HEIGHT", DEFAULT_MIN_FACE_SIZE),
+            min_aspect_ratio=_env_float("FACE_MIN_ASPECT_RATIO", DEFAULT_MIN_FACE_ASPECT),
+            max_aspect_ratio=_env_float("FACE_MAX_ASPECT_RATIO", DEFAULT_MAX_FACE_ASPECT),
+            min_brightness=_env_float("FACE_MIN_BRIGHTNESS", DEFAULT_MIN_BRIGHTNESS),
+            max_brightness=_env_float("FACE_MAX_BRIGHTNESS", DEFAULT_MAX_BRIGHTNESS),
+            min_blur_score=_env_float("FACE_MIN_BLUR_SCORE", DEFAULT_MIN_BLUR_SCORE),
+        )
+
+    def as_dict(self):
+        return {
+            "min_detector_confidence": self.min_detector_confidence,
+            "min_face_width": self.min_face_width,
+            "min_face_height": self.min_face_height,
+            "min_aspect_ratio": self.min_aspect_ratio,
+            "max_aspect_ratio": self.max_aspect_ratio,
+            "min_brightness": self.min_brightness,
+            "max_brightness": self.max_brightness,
+            "min_blur_score": self.min_blur_score,
+        }
+
+    def evaluate(self, image, face):
+        quality = face_quality(image, face.get("box", [0, 0, 0, 0]))
+        detector_confidence = float(face.get("confidence", 0.0) or 0.0)
+        width = int(quality.get("face_width") or 0)
+        height = int(quality.get("face_height") or 0)
+        aspect_ratio = float(width / height) if height > 0 else 0.0
+
+        result = {
+            "accepted": False,
+            "reason": "",
+            "detector_confidence": detector_confidence,
+            "box": [int(v) for v in face.get("box", [])],
+            "quality": quality,
+        }
+
+        if detector_confidence < self.min_detector_confidence:
+            result["reason"] = "detector_confidence"
+            return result
+        if width < self.min_face_width or height < self.min_face_height:
+            result["reason"] = "face_size"
+            return result
+        if aspect_ratio < self.min_aspect_ratio or aspect_ratio > self.max_aspect_ratio:
+            result["reason"] = "face_aspect_ratio"
+            return result
+
+        brightness = quality.get("brightness")
+        if brightness is not None and (brightness < self.min_brightness or brightness > self.max_brightness):
+            result["reason"] = "brightness"
+            return result
+
+        blur_score = quality.get("blur_score")
+        if blur_score is not None and blur_score < self.min_blur_score:
+            result["reason"] = "blur"
+            return result
+
+        result["accepted"] = True
+        return result
+
+
 class FaceEventStore:
     def __init__(self, data_dir, max_events=500):
         self.data_dir = Path(data_dir)
@@ -789,12 +897,24 @@ def apply_face_annotations(event_store, face_store, items):
             results.append({"event_id": event_id, "action": action, "status": "applied"})
             continue
 
+        if action == "mark_false_positive":
+            event_store.update_event(
+                event_id,
+                {
+                    "classification": "false_positive",
+                    "annotated_at": datetime.now().isoformat(timespec="seconds"),
+                    "annotation_action": action,
+                },
+            )
+            results.append({"event_id": event_id, "action": action, "status": "applied"})
+            continue
+
         results.append({"event_id": event_id, "action": action, "status": "failed", "error": "unsupported action"})
     return {"ok": all(item["status"] == "applied" for item in results), "results": results}
 
 
 def preview_face_annotations(event_store, items):
-    allowed = {"assign_existing", "create_person", "reassign", "keep_unknown", "delete_event"}
+    allowed = {"assign_existing", "create_person", "reassign", "keep_unknown", "delete_event", "mark_false_positive"}
     needs_person = {"assign_existing", "create_person", "reassign"}
     results = []
     for item in items:
@@ -821,12 +941,18 @@ def save_unknown_face(data_dir, image, face):
     return str(path)
 
 
-def recognize_image(image, detector, recognizer, store, data_dir):
+def recognize_image(image, detector, recognizer, store, data_dir, quality_gate=None):
     faces = detector.detect(image)
     results = []
+    filtered = []
     event_store = FaceEventStore(data_dir)
     announcement = FaceAnnouncementConfig(data_dir).load()
+    quality_gate = quality_gate or FaceQualityGate.from_env()
     for face in faces:
+        gate_result = quality_gate.evaluate(image, face)
+        if not gate_result["accepted"]:
+            filtered.append(gate_result)
+            continue
         embedding = recognizer.extract(image, face)
         match = store.match(embedding)
         add_announcement_fields(match, announcement)
@@ -838,7 +964,7 @@ def recognize_image(image, detector, recognizer, store, data_dir):
         if not match["is_known"]:
             match["photo_saved"] = save_unknown_face(data_dir, image, face)
         results.append(match)
-    return {"faces": len(faces), "recognized": results}
+    return {"faces": len(faces), "recognized": results, "filtered": filtered}
 
 
 def post_webhook(url, token, payload):
@@ -948,13 +1074,16 @@ def make_handler(camera, detector, recognizer, store, data_dir):
                         "known_samples": sum(person.get("sample_count", 0) for person in people),
                         "events_total": len(events),
                         "unknown_events": sum(1 for event in events if event.get("classification") == "unknown"),
+                        "false_positive_events": sum(1 for event in events if event.get("classification") == "false_positive"),
                         "face_db_schema_version": 2,
                         "detector": {
                             "backend": detector.backend,
                             "available": detector.available,
+                            "score_threshold": getattr(detector, "score_threshold", None),
                             "cascade_path": str(detector.cascade_path) if detector.cascade_path else None,
                             "yunet_path": str(detector.yunet_path) if detector.yunet_path else None,
                         },
+                        "quality_gate": FaceQualityGate.from_env().as_dict(),
                         "recognizer_backend": recognizer.backend,
                         "recognizer_model": str(recognizer.model_path) if recognizer.model_path else None,
                     }
@@ -1146,6 +1275,7 @@ def build_arg_parser():
     parser.add_argument("--yunet-model", default=os.environ.get("YUNET_MODEL", ""))
     parser.add_argument("--sface-model", default=os.environ.get("SFACE_MODEL", ""))
     parser.add_argument("--similarity-threshold", type=float, default=float(os.environ.get("SIMILARITY_THRESHOLD", "0.45")))
+    parser.add_argument("--detector-threshold", type=float, default=float(os.environ.get("FACE_DETECTOR_THRESHOLD", str(DEFAULT_DETECTOR_THRESHOLD))))
     parser.add_argument("--poll", action="store_true", default=os.environ.get("FACE_POLL", "") == "1")
     parser.add_argument("--poll-interval", type=float, default=float(os.environ.get("POLL_INTERVAL", "1.0")))
     parser.add_argument("--ha-webhook", default=os.environ.get("HA_WEBHOOK", ""))
@@ -1166,7 +1296,7 @@ def main(argv=None):
     sface_path = find_model_path(model_dir, args.sface_model, "face_recognition_sface_2021dec.onnx")
 
     camera = CameraReader(parse_camera_device(args.camera), args.width, args.height, args.fps)
-    detector = FaceDetector(cascade_path, yunet_path, input_size=(args.width, args.height))
+    detector = FaceDetector(cascade_path, yunet_path, input_size=(args.width, args.height), score_threshold=args.detector_threshold)
     recognizer = FaceRecognizer(sface_path)
     store = FaceStore(data_dir, args.similarity_threshold)
 

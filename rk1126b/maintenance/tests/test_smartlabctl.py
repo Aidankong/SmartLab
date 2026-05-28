@@ -105,6 +105,11 @@ network={
             self.mod.FACE_ENV = Path(tmpdir) / "face.env"
             args = Namespace(
                 threshold=None,
+                detector_threshold=None,
+                min_face_size=None,
+                min_blur=None,
+                brightness_min=None,
+                brightness_max=None,
                 poll=1,
                 poll_interval=2.5,
                 ha_webhook="http://192.168.10.55:8123/api/webhook/face_detected",
@@ -124,6 +129,37 @@ network={
         self.assertEqual(env["HA_TOKEN"], "secret-token")
         self.assertNotIn("secret-token", encoded)
         self.assertIn('"HA_TOKEN": "***"', encoded)
+
+    def test_face_set_updates_detection_filter_env(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            self.mod.FACE_ENV = Path(tmpdir) / "face.env"
+            args = Namespace(
+                threshold=None,
+                detector_threshold=0.88,
+                min_face_size=64,
+                min_blur=12.5,
+                brightness_min=25.0,
+                brightness_max=230.0,
+                poll=None,
+                poll_interval=None,
+                ha_webhook=None,
+                ha_token=None,
+            )
+            restart = self.mod.CommandResult(["restart"], 0, "started", "")
+
+            with mock.patch.object(self.mod, "restart_service_one", return_value=restart):
+                result = self.mod.face_set(args)
+
+            env = self.mod.load_env(self.mod.FACE_ENV)
+
+        self.assertTrue(result["ok"])
+        self.assertEqual(env["FACE_DETECTOR_THRESHOLD"], "0.88")
+        self.assertEqual(env["FACE_MIN_DETECTOR_CONFIDENCE"], "0.88")
+        self.assertEqual(env["FACE_MIN_FACE_WIDTH"], "64")
+        self.assertEqual(env["FACE_MIN_FACE_HEIGHT"], "64")
+        self.assertEqual(env["FACE_MIN_BLUR_SCORE"], "12.5")
+        self.assertEqual(env["FACE_MIN_BRIGHTNESS"], "25.0")
+        self.assertEqual(env["FACE_MAX_BRIGHTNESS"], "230.0")
 
     def test_face_events_command_calls_local_face_api(self):
         captured = {}
@@ -181,6 +217,22 @@ network={
         self.assertEqual(captured["url"], "http://127.0.0.1:5000/api/faces/annotations/apply")
         self.assertEqual(captured["body"]["items"][0]["event_id"], "event-1")
         self.assertEqual(captured["body"]["items"][0]["person"], "Aidan")
+
+    def test_face_annotate_command_posts_false_positive_action(self):
+        captured = {}
+
+        def fake_urlopen(request, timeout):
+            captured["body"] = json.loads(request.data.decode("utf-8"))
+            return FakeHttpResponse(b'{"ok":true,"results":[{"status":"applied"}]}')
+
+        args = self.mod.build_parser().parse_args(
+            ["face", "annotate", "--event-id", "event-1", "--action", "mark_false_positive", "--json"]
+        )
+        with mock.patch.object(self.mod.urllib.request, "urlopen", side_effect=fake_urlopen):
+            result = self.mod.dispatch(args)
+
+        self.assertTrue(result["ok"])
+        self.assertEqual(captured["body"]["items"][0], {"event_id": "event-1", "action": "mark_false_positive"})
 
     def test_face_announcement_show_and_set_call_local_face_api(self):
         captured = []

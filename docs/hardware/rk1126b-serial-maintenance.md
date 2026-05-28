@@ -126,6 +126,7 @@ smartlabctl face announcement set --known-text '欢迎回来' --unknown-enabled 
 smartlabctl face person-announcement set --person Aidan --text '欢迎回来，实验室已准备好' --json
 smartlabctl face thumb --event-id <事件ID> --json
 smartlabctl face annotate --event-id <事件ID> --action assign_existing --person Aidan --json
+smartlabctl face annotate --event-id <事件ID> --action mark_false_positive --json
 smartlabctl diag --json
 ```
 
@@ -149,6 +150,24 @@ smartlabctl diag --json
 - 人脸照片、embedding、本地缓存和导出文件不得提交到 Git。
 - 本地缓存目录使用 `face-review-cache/` 或 `face-review-exports/`，已在 `.gitignore` 中忽略。
 - 串口模式传图较慢，默认只拉缩略图；完整裁剪图优先通过 HTTP 查看。
+
+### 误检过滤和非人脸标注
+
+如果缩略图里出现门框、墙面或反光等“非人脸”，优先不要把它加入已知人员库。第一版处理方式：
+
+- 板端默认把 YuNet 检测阈值提高到 `0.85`，并增加最小人脸尺寸、宽高比、亮度、清晰度质量门槛。
+- 识别时不通过质量门槛的候选只出现在接口返回的 `filtered` 摘要里，不保存为人脸事件，也不会进入未知人员队列。
+- 上位机“参数”页可以设置 `检测阈值`、`最小人脸`、`最小清晰度`、亮度上下限。
+- 上位机“人脸管理”页可以把已经保存的误检事件标为 `false_positive`，这类事件不会加入样本库。
+
+现场推荐起点：
+
+```sh
+smartlabctl face set --detector-threshold 0.88 --min-face-size 56 --brightness-min 10 --brightness-max 245 --json
+smartlabctl face events --status false_positive --limit 20 --json
+```
+
+如果真实人脸漏检，再把 `--detector-threshold` 降到 `0.82` 或把 `--min-face-size` 降到 `48`。
 
 ## HA 播报链路
 

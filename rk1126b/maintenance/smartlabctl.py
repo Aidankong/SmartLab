@@ -38,7 +38,7 @@ VOICE_LOG = Path("/tmp/smartlab-voice.log")
 FACE_API_BASE = os.environ.get("FACE_API_BASE", "http://127.0.0.1:5000")
 
 SECRET_KEYS = {"password", "passwd", "psk", "token", "ha_token", "authorization", "secret"}
-FACE_ANNOTATION_ACTIONS = {"assign_existing", "create_person", "reassign", "keep_unknown", "delete_event"}
+FACE_ANNOTATION_ACTIONS = {"assign_existing", "create_person", "reassign", "keep_unknown", "delete_event", "mark_false_positive"}
 
 
 class CommandResult:
@@ -493,6 +493,22 @@ def face_set(args):
     env = load_env(FACE_ENV)
     if args.threshold is not None:
         env["SIMILARITY_THRESHOLD"] = str(args.threshold)
+    if getattr(args, "detector_threshold", None) is not None:
+        env["FACE_DETECTOR_THRESHOLD"] = str(args.detector_threshold)
+        env["FACE_MIN_DETECTOR_CONFIDENCE"] = str(args.detector_threshold)
+    if getattr(args, "min_face_size", None) is not None:
+        if args.min_face_size < 0:
+            return {"ok": False, "error": "min-face-size must be >= 0"}
+        env["FACE_MIN_FACE_WIDTH"] = str(args.min_face_size)
+        env["FACE_MIN_FACE_HEIGHT"] = str(args.min_face_size)
+    if getattr(args, "min_blur", None) is not None:
+        if args.min_blur < 0:
+            return {"ok": False, "error": "min-blur must be >= 0"}
+        env["FACE_MIN_BLUR_SCORE"] = str(args.min_blur)
+    if getattr(args, "brightness_min", None) is not None:
+        env["FACE_MIN_BRIGHTNESS"] = str(args.brightness_min)
+    if getattr(args, "brightness_max", None) is not None:
+        env["FACE_MAX_BRIGHTNESS"] = str(args.brightness_max)
     if args.poll is not None:
         env["FACE_POLL"] = str(args.poll)
     if args.poll_interval is not None:
@@ -728,13 +744,18 @@ def build_parser():
     face_sub = face.add_subparsers(dest="face_command", required=True)
     face_set_parser = face_sub.add_parser("set")
     face_set_parser.add_argument("--threshold", type=float)
+    face_set_parser.add_argument("--detector-threshold", type=float)
+    face_set_parser.add_argument("--min-face-size", type=int)
+    face_set_parser.add_argument("--min-blur", type=float)
+    face_set_parser.add_argument("--brightness-min", type=float)
+    face_set_parser.add_argument("--brightness-max", type=float)
     face_set_parser.add_argument("--poll", type=int, choices=[0, 1])
     face_set_parser.add_argument("--poll-interval", type=float)
     face_set_parser.add_argument("--ha-webhook")
     face_set_parser.add_argument("--ha-token")
     add_json_flag(face_set_parser)
     face_events_parser = face_sub.add_parser("events")
-    face_events_parser.add_argument("--status", choices=["all", "known", "unknown", "corrected", "ignored", "deleted"], default="all")
+    face_events_parser.add_argument("--status", choices=["all", "known", "unknown", "corrected", "ignored", "deleted", "false_positive"], default="all")
     face_events_parser.add_argument("--limit", type=int, default=20)
     add_json_flag(face_events_parser)
     face_people_parser = face_sub.add_parser("people")

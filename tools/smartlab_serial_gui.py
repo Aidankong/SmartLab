@@ -44,10 +44,30 @@ def build_audio_set_parts(sink_volume="", mic_volume="", capture=None):
     return parts
 
 
-def build_face_set_parts(threshold="", poll=None, ha_webhook="", poll_interval=""):
+def build_face_set_parts(
+    threshold="",
+    poll=None,
+    ha_webhook="",
+    poll_interval="",
+    detector_threshold="",
+    min_face_size="",
+    min_blur="",
+    brightness_min="",
+    brightness_max="",
+):
     parts = ["face", "set"]
     if str(threshold).strip():
         parts.extend(["--threshold", str(threshold).strip()])
+    if str(detector_threshold).strip():
+        parts.extend(["--detector-threshold", str(detector_threshold).strip()])
+    if str(min_face_size).strip():
+        parts.extend(["--min-face-size", str(min_face_size).strip()])
+    if str(min_blur).strip():
+        parts.extend(["--min-blur", str(min_blur).strip()])
+    if str(brightness_min).strip():
+        parts.extend(["--brightness-min", str(brightness_min).strip()])
+    if str(brightness_max).strip():
+        parts.extend(["--brightness-max", str(brightness_max).strip()])
     if poll is not None:
         parts.extend(["--poll", "1" if bool(poll) else "0"])
     if str(poll_interval).strip():
@@ -201,6 +221,11 @@ class SmartLabSerialGUI:
         self.mic_volume_var = tk.StringVar(value="110%")
         self.capture_var = tk.StringVar(value="54")
         self.threshold_var = tk.StringVar(value="0.45")
+        self.detector_threshold_var = tk.StringVar(value="0.85")
+        self.min_face_size_var = tk.StringVar(value="48")
+        self.min_blur_var = tk.StringVar(value="")
+        self.brightness_min_var = tk.StringVar(value="0")
+        self.brightness_max_var = tk.StringVar(value="255")
         self.poll_var = tk.BooleanVar(value=False)
         self.poll_interval_var = tk.StringVar(value="1.0")
         self.ha_webhook_var = tk.StringVar(value="http://192.168.10.55:8123/api/webhook/face_detected")
@@ -309,6 +334,16 @@ class SmartLabSerialGUI:
         ttk.Entry(face, textvariable=self.poll_interval_var, width=10).grid(row=0, column=4, padx=6, pady=8)
         ttk.Label(face, text="HA Webhook").grid(row=1, column=0, padx=6, pady=8)
         ttk.Entry(face, textvariable=self.ha_webhook_var, width=62).grid(row=1, column=1, columnspan=4, sticky=tk.W, padx=6, pady=8)
+        ttk.Label(face, text="检测阈值").grid(row=2, column=0, padx=6, pady=8)
+        ttk.Entry(face, textvariable=self.detector_threshold_var, width=10).grid(row=2, column=1, padx=6, pady=8)
+        ttk.Label(face, text="最小人脸").grid(row=2, column=2, padx=6, pady=8)
+        ttk.Entry(face, textvariable=self.min_face_size_var, width=10).grid(row=2, column=3, padx=6, pady=8)
+        ttk.Label(face, text="最小清晰度").grid(row=2, column=4, padx=6, pady=8)
+        ttk.Entry(face, textvariable=self.min_blur_var, width=10).grid(row=2, column=5, padx=6, pady=8)
+        ttk.Label(face, text="亮度下限").grid(row=3, column=0, padx=6, pady=8)
+        ttk.Entry(face, textvariable=self.brightness_min_var, width=10).grid(row=3, column=1, padx=6, pady=8)
+        ttk.Label(face, text="亮度上限").grid(row=3, column=2, padx=6, pady=8)
+        ttk.Entry(face, textvariable=self.brightness_max_var, width=10).grid(row=3, column=3, padx=6, pady=8)
         ttk.Button(face, text="应用人脸参数", command=self.set_face).grid(row=1, column=5, padx=10, pady=8)
 
         announcement = ttk.LabelFrame(frame, text="播报文案")
@@ -333,7 +368,7 @@ class SmartLabSerialGUI:
         ttk.Combobox(
             toolbar,
             textvariable=self.face_filter_var,
-            values=["unknown", "known", "corrected", "ignored", "deleted", "all"],
+            values=["unknown", "known", "corrected", "ignored", "deleted", "false_positive", "all"],
             width=12,
             state="readonly",
         ).pack(side=tk.LEFT, padx=6)
@@ -405,6 +440,8 @@ class SmartLabSerialGUI:
         self.face_queue_tree.pack(side=tk.LEFT, fill=tk.X, expand=True)
         buttons = ttk.Frame(queue_frame)
         buttons.pack(side=tk.LEFT, padx=(10, 0))
+        ttk.Button(buttons, text="标为非人脸", command=lambda: self.apply_face_annotation_now("mark_false_positive")).pack(fill=tk.X, pady=2)
+        ttk.Button(buttons, text="队列：非人脸", command=lambda: self.queue_face_annotation("mark_false_positive")).pack(fill=tk.X, pady=2)
         ttk.Button(buttons, text="移除选中", command=self.remove_selected_face_queue_item).pack(fill=tk.X, pady=2)
         ttk.Button(buttons, text="清空", command=self.clear_face_queue).pack(fill=tk.X, pady=2)
         ttk.Button(buttons, text="一键同步", command=self.apply_face_queue).pack(fill=tk.X, pady=2)
@@ -500,10 +537,15 @@ class SmartLabSerialGUI:
     def set_face(self):
         self.run_board(
             build_face_set_parts(
-                self.threshold_var.get(),
-                self.poll_var.get(),
-                self.ha_webhook_var.get(),
-                self.poll_interval_var.get(),
+                threshold=self.threshold_var.get(),
+                detector_threshold=self.detector_threshold_var.get(),
+                min_face_size=self.min_face_size_var.get(),
+                min_blur=self.min_blur_var.get(),
+                brightness_min=self.brightness_min_var.get(),
+                brightness_max=self.brightness_max_var.get(),
+                poll=self.poll_var.get(),
+                ha_webhook=self.ha_webhook_var.get(),
+                poll_interval=self.poll_interval_var.get(),
             )
         )
 
@@ -672,6 +714,13 @@ class SmartLabSerialGUI:
                     f"人脸尺寸: {quality.get('face_width', '-')} x {quality.get('face_height', '-')}",
                 ]
             )
+        )
+
+        self.face_detail_var.set(
+            self.face_detail_var.get()
+            + f"\n检测置信度: {event.get('detector_confidence', '')}"
+            + f"\n清晰度: {quality.get('blur_score', '-')}"
+            + f"\n亮度: {quality.get('brightness', '-')}"
         )
 
     def load_selected_face_thumb(self):
