@@ -94,6 +94,30 @@ class SerialGuiTests(unittest.TestCase):
 
         self.assertEqual(parts, ["face", "person-announcement", "set", "--person", "Aidan", "--text", "欢迎回来，实验室已准备好"])
 
+    def test_build_people_rows_formats_registered_people(self):
+        rows = self.mod.build_people_rows(
+            [
+                {"name": "Aidan", "sample_count": 3, "greeting": "欢迎回来", "updated_at": "2026-05-28T12:00:00"},
+                {"name": "", "sample_count": 1},
+            ]
+        )
+
+        self.assertEqual(rows, [("Aidan", "3", "欢迎回来", "2026-05-28T12:00:00")])
+
+    def test_build_direct_annotation_item_assigns_existing_person(self):
+        item = self.mod.build_direct_annotation_item("event-1", "assign_existing", existing_person="Aidan", new_person="", greeting="欢迎回来")
+
+        self.assertEqual(item, {"event_id": "event-1", "action": "assign_existing", "person": "Aidan", "greeting": "欢迎回来"})
+
+    def test_build_direct_annotation_item_creates_new_person(self):
+        item = self.mod.build_direct_annotation_item("event-1", "create_person", existing_person="Aidan", new_person="Bob", greeting="")
+
+        self.assertEqual(item, {"event_id": "event-1", "action": "create_person", "person": "Bob"})
+
+    def test_build_direct_annotation_item_requires_person_for_assignment(self):
+        with self.assertRaises(ValueError):
+            self.mod.build_direct_annotation_item("event-1", "assign_existing", existing_person="", new_person="", greeting="")
+
     def test_face_channel_label_prefers_http_then_serial(self):
         self.assertEqual(self.mod.face_channel_label(http_available=True, serial_available=True), "HTTP")
         self.assertEqual(self.mod.face_channel_label(http_available=False, serial_available=True), "串口")

@@ -80,6 +80,45 @@ def build_person_announcement_parts(person, text):
     return ["face", "person-announcement", "set", "--person", str(person).strip(), "--text", str(text).strip()]
 
 
+def build_people_rows(people):
+    rows = []
+    for person in people:
+        name = str(person.get("name", "")).strip()
+        if not name:
+            continue
+        rows.append(
+            (
+                name,
+                str(person.get("sample_count", 0)),
+                str(person.get("greeting", "") or ""),
+                str(person.get("updated_at", "") or ""),
+            )
+        )
+    return rows
+
+
+def build_direct_annotation_item(event_id, action, existing_person="", new_person="", greeting=""):
+    event_id = str(event_id).strip()
+    action = str(action).strip()
+    if not event_id:
+        raise ValueError("missing event_id")
+    if action == "create_person":
+        person = str(new_person).strip()
+    elif action in {"assign_existing", "reassign"}:
+        person = str(existing_person).strip()
+    else:
+        person = str(new_person or existing_person).strip()
+    item = {"event_id": event_id, "action": action}
+    if action in {"assign_existing", "create_person", "reassign"}:
+        if not person:
+            raise ValueError("missing person")
+        item["person"] = person
+        text = str(greeting).strip()
+        if text:
+            item["greeting"] = text
+    return item
+
+
 def face_channel_label(http_available=False, serial_available=False):
     if http_available:
         return "HTTP"
@@ -304,7 +343,12 @@ class SmartLabSerialGUI:
 
         body = ttk.Frame(frame)
         body.pack(fill=tk.BOTH, expand=True, pady=(10, 8))
-        self.face_tree = ttk.Treeview(body, columns=("time", "name", "confidence", "status"), show="headings", height=10)
+        lists = ttk.Frame(body)
+        lists.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
+
+        events_frame = ttk.LabelFrame(lists, text="识别事件")
+        events_frame.pack(fill=tk.BOTH, expand=True)
+        self.face_tree = ttk.Treeview(events_frame, columns=("time", "name", "confidence", "status"), show="headings", height=9)
         for key, label, width in [
             ("time", "时间", 140),
             ("name", "人名", 100),
@@ -313,8 +357,22 @@ class SmartLabSerialGUI:
         ]:
             self.face_tree.heading(key, text=label)
             self.face_tree.column(key, width=width, stretch=True)
-        self.face_tree.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
+        self.face_tree.pack(fill=tk.BOTH, expand=True)
         self.face_tree.bind("<<TreeviewSelect>>", self.on_face_selected)
+
+        people_frame = ttk.LabelFrame(lists, text="已注册人员清单")
+        people_frame.pack(fill=tk.BOTH, expand=True, pady=(8, 0))
+        self.people_tree = ttk.Treeview(people_frame, columns=("name", "samples", "greeting", "updated"), show="headings", height=5)
+        for key, label, width in [
+            ("name", "人员", 100),
+            ("samples", "样本", 55),
+            ("greeting", "专属播报", 180),
+            ("updated", "更新时间", 140),
+        ]:
+            self.people_tree.heading(key, text=label)
+            self.people_tree.column(key, width=width, stretch=True)
+        self.people_tree.pack(fill=tk.BOTH, expand=True)
+        self.people_tree.bind("<<TreeviewSelect>>", self.on_person_selected)
 
         detail = ttk.LabelFrame(body, text="详情与标注", padding=8)
         detail.pack(side=tk.LEFT, fill=tk.Y, padx=(10, 0))
@@ -330,8 +388,11 @@ class SmartLabSerialGUI:
         ttk.Label(detail, text="专属播报").pack(anchor=tk.W)
         ttk.Entry(detail, textvariable=self.face_greeting_var, width=28).pack(fill=tk.X, pady=(2, 8))
         ttk.Button(detail, text="更新人员播报", command=self.apply_person_announcement).pack(fill=tk.X, pady=(0, 8))
-        ttk.Button(detail, text="标为已知/修正", command=lambda: self.queue_face_annotation("assign_existing")).pack(fill=tk.X, pady=2)
-        ttk.Button(detail, text="新建人员", command=lambda: self.queue_face_annotation("create_person")).pack(fill=tk.X, pady=2)
+        ttk.Button(detail, text="确认标为已有人员", command=lambda: self.apply_face_annotation_now("assign_existing")).pack(fill=tk.X, pady=2)
+        ttk.Button(detail, text="确认新建人员", command=lambda: self.apply_face_annotation_now("create_person")).pack(fill=tk.X, pady=2)
+        ttk.Separator(detail).pack(fill=tk.X, pady=8)
+        ttk.Button(detail, text="加入队列：标为已有人员", command=lambda: self.queue_face_annotation("assign_existing")).pack(fill=tk.X, pady=2)
+        ttk.Button(detail, text="加入队列：新建人员", command=lambda: self.queue_face_annotation("create_person")).pack(fill=tk.X, pady=2)
         ttk.Button(detail, text="保持陌生人", command=lambda: self.queue_face_annotation("keep_unknown")).pack(fill=tk.X, pady=2)
         ttk.Button(detail, text="删除样本", command=lambda: self.queue_face_annotation("delete_event")).pack(fill=tk.X, pady=2)
 
@@ -559,6 +620,8 @@ class SmartLabSerialGUI:
         self.face_people_combo.configure(values=names)
         for item in self.face_tree.get_children():
             self.face_tree.delete(item)
+        for item in self.people_tree.get_children():
+            self.people_tree.delete(item)
         for event in self.face_events:
             confidence = event.get("confidence", "")
             if isinstance(confidence, (int, float)):
@@ -574,7 +637,20 @@ class SmartLabSerialGUI:
                     event.get("classification", ""),
                 ),
             )
+        for name, sample_count, greeting, updated_at in build_people_rows(self.face_people):
+            self.people_tree.insert("", tk.END, iid=name, values=(name, sample_count, greeting, updated_at))
         self.write_output(f"人脸事件已刷新：{len(self.face_events)} 条，通道 {channel}。")
+
+    def on_person_selected(self, _event=None):
+        selected = self.people_tree.selection()
+        if not selected:
+            return
+        name = selected[0]
+        person_info = next((person for person in self.face_people if person.get("name") == name), {})
+        self.face_person_var.set(name)
+        self.face_new_person_var.set("")
+        self.face_greeting_var.set(person_info.get("greeting", ""))
+        self.write_output(f"已选择注册人员：{name}")
 
     def on_face_selected(self, _event=None):
         event = self.selected_face_event()
@@ -642,18 +718,58 @@ class SmartLabSerialGUI:
         if not event:
             messagebox.showwarning("未选择事件", "请先选择一条人脸事件。")
             return
-        person = self.selected_or_entered_person()
-        if action in {"assign_existing", "create_person"} and not person:
+        try:
+            item = build_direct_annotation_item(
+                event["event_id"],
+                action,
+                existing_person=self.face_person_var.get(),
+                new_person=self.face_new_person_var.get(),
+                greeting=self.face_greeting_var.get(),
+            )
+        except ValueError:
             messagebox.showwarning("缺少人员", "请选择已有人员或输入新人员名称。")
             return
-        item = {"event_id": event["event_id"], "action": action}
-        if person and action in {"assign_existing", "create_person", "reassign"}:
-            item["person"] = person
-        greeting = self.face_greeting_var.get().strip()
-        if greeting and action in {"assign_existing", "create_person", "reassign"}:
-            item["greeting"] = greeting
         self.face_queue.add(item)
         self.refresh_face_queue()
+
+    def apply_face_annotation_now(self, action):
+        event = self.selected_face_event()
+        if not event:
+            messagebox.showwarning("未选择事件", "请先选择一条人脸事件。")
+            return
+        try:
+            item = build_direct_annotation_item(
+                event["event_id"],
+                action,
+                existing_person=self.face_person_var.get(),
+                new_person=self.face_new_person_var.get(),
+                greeting=self.face_greeting_var.get(),
+            )
+        except ValueError:
+            messagebox.showwarning("缺少人员", "请选择已有人员或输入新人员名称。")
+            return
+        if self.command_running:
+            messagebox.showinfo("正在执行", "上一条命令还没有结束。")
+            return
+        self.command_running = True
+        self.busy_var.set("确认人脸标注...")
+        base_url = self.face_api_var.get().strip()
+
+        def worker():
+            try:
+                payload = FaceHttpClient(base_url).apply_annotations([item])
+                self.results.put(("face_direct_apply", "HTTP", payload, None))
+            except Exception as http_exc:
+                if self.shell is None:
+                    self.results.put(("face_error", "HTTP", http_exc, None))
+                    return
+                try:
+                    payload = FaceSerialClient(self.shell).apply_annotations([item])
+                    self.results.put(("face_direct_apply", "串口", payload, None))
+                except Exception as serial_exc:
+                    self.results.put(("face_error", "串口", serial_exc, None))
+
+        threading.Thread(target=worker, daemon=True).start()
 
     def apply_person_announcement(self):
         person = self.selected_or_entered_person()
@@ -746,6 +862,13 @@ class SmartLabSerialGUI:
                     self.face_queue.remove_event_ids(applied)
                     self.refresh_face_queue()
                     self.write_output(json.dumps(payload, ensure_ascii=False, indent=2, sort_keys=True))
+                    self.refresh_face_events()
+                elif kind == "face_direct_apply":
+                    _kind, channel, payload, _unused = item
+                    self.face_channel_var.set(channel)
+                    self.write_output(json.dumps(payload, ensure_ascii=False, indent=2, sort_keys=True))
+                    if payload.get("ok"):
+                        messagebox.showinfo("标注完成", "人脸标注已同步到 1126B。")
                     self.refresh_face_events()
                 elif kind == "face_thumb":
                     _kind, channel, _event_id, image_bytes = item
