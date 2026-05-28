@@ -145,6 +145,57 @@ class SmartLabFaceNodeTests(unittest.TestCase):
             self.assertFalse(low_score["is_known"])
             self.assertEqual(low_score["name"], "unknown")
 
+    def test_face_store_updates_person_greeting_without_adding_sample(self):
+        node = load_module()
+
+        with tempfile.TemporaryDirectory() as tmp:
+            data_dir = Path(tmp)
+            store = node.FaceStore(data_dir, threshold=0.75)
+            store.add_sample("aidan", np.array([1.0, 0.0], dtype=np.float32), "", sample_id="front")
+
+            result = store.set_person_greeting("aidan", "欢迎回来，实验室已准备好")
+            reloaded = node.FaceStore(data_dir, threshold=0.75)
+            match = reloaded.match(np.array([0.95, 0.05], dtype=np.float32))
+            people = reloaded.people_summary()
+
+        self.assertTrue(result["ok"])
+        self.assertEqual(match["greeting"], "欢迎回来，实验室已准备好")
+        self.assertEqual(people[0]["greeting"], "欢迎回来，实验室已准备好")
+        self.assertEqual(people[0]["sample_count"], 1)
+
+    def test_recognize_image_adds_default_known_spoken_text(self):
+        node = load_module()
+
+        with tempfile.TemporaryDirectory() as tmp:
+            data_dir = Path(tmp)
+            store = node.FaceStore(data_dir, threshold=0.75)
+            store.add_sample("aidan", np.array([1.0, 0.0], dtype=np.float32), "", sample_id="front")
+            node.FaceAnnouncementConfig(data_dir).save({"known_spoken_text": "欢迎回来"})
+
+            result = node.recognize_image(np.zeros((20, 20, 3), dtype=np.uint8), FakeDetector(), FakeRecognizer(), store, data_dir)
+            person = result["recognized"][0]
+
+        self.assertEqual(person["kind"], "face_known")
+        self.assertTrue(person["announce"])
+        self.assertEqual(person["spoken_text"], "欢迎回来")
+        self.assertEqual(person["greeting"], "")
+
+    def test_recognize_image_can_disable_unknown_spoken_text(self):
+        node = load_module()
+
+        with tempfile.TemporaryDirectory() as tmp:
+            data_dir = Path(tmp)
+            store = node.FaceStore(data_dir, threshold=0.75)
+            node.FaceAnnouncementConfig(data_dir).save({"unknown_spoken_enabled": False, "unknown_spoken_text": "注意，检测到陌生人"})
+
+            result = node.recognize_image(np.zeros((20, 20, 3), dtype=np.uint8), FakeDetector(), FakeRecognizer(), store, data_dir)
+            person = result["recognized"][0]
+
+        self.assertEqual(person["kind"], "face_unknown")
+        self.assertFalse(person["announce"])
+        self.assertEqual(person["spoken_text"], "")
+        self.assertEqual(person["message"], "注意，检测到陌生人")
+
     def test_find_cascade_path_prefers_env_then_models_dir(self):
         node = load_module()
 
@@ -351,6 +402,37 @@ class SmartLabFaceNodeTests(unittest.TestCase):
         self.assertEqual(image_bytes, b"fake-jpeg")
         self.assertEqual(content_type, "image/jpeg")
         self.assertEqual(error["error"], "image not found")
+
+    def test_face_http_announcement_config_and_person_greeting_routes(self):
+        node = load_module()
+
+        with tempfile.TemporaryDirectory() as tmp:
+            data_dir = Path(tmp)
+            store = node.FaceStore(data_dir, threshold=0.75)
+            store.add_sample("aidan", np.array([1.0, 0.0], dtype=np.float32), "", sample_id="front")
+
+            with FaceHttpServer(node, store, data_dir) as base_url:
+                defaults = http_json(f"{base_url}/api/faces/announcement-config")
+                changed = http_json(
+                    f"{base_url}/api/faces/announcement-config",
+                    {
+                        "known_spoken_text": "欢迎回来",
+                        "unknown_spoken_enabled": False,
+                        "unknown_spoken_text": "有人来了",
+                    },
+                )
+                person = http_json(
+                    f"{base_url}/api/faces/people/announcement",
+                    {"person": "aidan", "greeting": "欢迎回来，实验室已准备好"},
+                )
+                people = http_json(f"{base_url}/api/faces/people")
+
+        self.assertTrue(defaults["ok"])
+        self.assertEqual(defaults["config"]["known_spoken_text"], "欢迎回来")
+        self.assertTrue(changed["ok"])
+        self.assertFalse(changed["config"]["unknown_spoken_enabled"])
+        self.assertTrue(person["ok"])
+        self.assertEqual(people["people"][0]["greeting"], "欢迎回来，实验室已准备好")
 
     def test_maintenance_http_status_and_voice_restart_proxy_to_smartlabctl(self):
         node = load_module()

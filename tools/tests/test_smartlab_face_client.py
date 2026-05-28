@@ -99,6 +99,47 @@ class SmartLabFaceClientTests(unittest.TestCase):
         self.assertEqual(captured[0][:2], ("http://board:5000/api/maintenance/status", "GET"))
         self.assertEqual(captured[1][:2], ("http://board:5000/api/maintenance/service/restart", "POST"))
 
+    def test_http_client_reads_and_writes_announcement_settings(self):
+        captured = []
+
+        def fake_urlopen(request, timeout):
+            captured.append((request.full_url, request.get_method(), request.data))
+            return FakeHttpResponse(b'{"ok":true,"config":{"known_spoken_text":"welcome"}}')
+
+        client = self.mod.FaceHttpClient("http://board:5000")
+        with mock.patch.object(self.mod.urllib.request, "urlopen", side_effect=fake_urlopen):
+            config = client.get_announcement_config()
+            changed = client.set_announcement_config(
+                known_spoken_text="欢迎回来",
+                unknown_spoken_enabled=False,
+                unknown_spoken_text="有人来了",
+            )
+
+        self.assertTrue(config["ok"])
+        self.assertTrue(changed["ok"])
+        self.assertEqual(captured[0][:2], ("http://board:5000/api/faces/announcement-config", "GET"))
+        self.assertEqual(captured[1][:2], ("http://board:5000/api/faces/announcement-config", "POST"))
+        self.assertEqual(
+            json.loads(captured[1][2].decode("utf-8")),
+            {"known_spoken_text": "欢迎回来", "unknown_spoken_enabled": False, "unknown_spoken_text": "有人来了"},
+        )
+
+    def test_http_client_sets_person_announcement(self):
+        captured = {}
+
+        def fake_urlopen(request, timeout):
+            captured["url"] = request.full_url
+            captured["body"] = json.loads(request.data.decode("utf-8"))
+            return FakeHttpResponse(b'{"ok":true,"person":"Aidan"}')
+
+        client = self.mod.FaceHttpClient("http://board:5000")
+        with mock.patch.object(self.mod.urllib.request, "urlopen", side_effect=fake_urlopen):
+            result = client.set_person_announcement("Aidan", "欢迎回来，实验室已准备好")
+
+        self.assertTrue(result["ok"])
+        self.assertEqual(captured["url"], "http://board:5000/api/faces/people/announcement")
+        self.assertEqual(captured["body"], {"person": "Aidan", "greeting": "欢迎回来，实验室已准备好"})
+
     def test_serial_client_uses_smartlabctl_parts_and_decodes_thumb(self):
         shell = FakeShell()
         client = self.mod.FaceSerialClient(shell)
@@ -110,6 +151,24 @@ class SmartLabFaceClientTests(unittest.TestCase):
         self.assertEqual(shell.commands[0], ["face", "events", "--status", "unknown", "--limit", "5"])
         self.assertEqual(shell.commands[1], ["face", "thumb", "--event-id", "event-1"])
         self.assertEqual(thumb, b"thumb")
+
+    def test_serial_client_uses_announcement_commands(self):
+        shell = FakeShell()
+        client = self.mod.FaceSerialClient(shell)
+
+        client.get_announcement_config()
+        client.set_announcement_config("欢迎回来", False, "有人来了")
+        client.set_person_announcement("Aidan", "欢迎回来，实验室已准备好")
+
+        self.assertEqual(shell.commands[-3], ["face", "announcement", "show"])
+        self.assertEqual(
+            shell.commands[-2],
+            ["face", "announcement", "set", "--known-text", "欢迎回来", "--unknown-enabled", "0", "--unknown-text", "有人来了"],
+        )
+        self.assertEqual(
+            shell.commands[-1],
+            ["face", "person-announcement", "set", "--person", "Aidan", "--text", "欢迎回来，实验室已准备好"],
+        )
 
     def test_annotation_queue_builds_payload_and_removes_applied_items(self):
         queue = self.mod.AnnotationQueue()

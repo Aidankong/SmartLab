@@ -120,6 +120,9 @@ smartlabctl audio set --sink-volume 130% --mic-volume 110% --capture 54 --json
 smartlabctl face set --threshold 0.45 --poll 1 --poll-interval 1.0 --ha-webhook http://192.168.10.55:8123/api/webhook/face_detected --json
 smartlabctl face events --status unknown --limit 20 --json
 smartlabctl face people --json
+smartlabctl face announcement show --json
+smartlabctl face announcement set --known-text '欢迎回来' --unknown-enabled 1 --unknown-text '注意，检测到陌生人进入实验室' --json
+smartlabctl face person-announcement set --person Aidan --text '欢迎回来，实验室已准备好' --json
 smartlabctl face thumb --event-id <事件ID> --json
 smartlabctl face annotate --event-id <事件ID> --action assign_existing --person Aidan --json
 smartlabctl diag --json
@@ -163,6 +166,14 @@ smartlabctl diag --json
 - 运行时：`/opt/piper/runtime/piper`
 
 选择原因：这套音色在本地 1126B 上可运行，中文清晰度明显好于 `espeak`，模型体积约 60 MB，播报延迟对门口提示类场景可以接受。`smartlab_mqtt_audio_bridge.py` 默认 20 秒冷却同一类事件，避免人脸轮询时重复播报。
+
+播报文案配置：
+
+- 默认已知人员文案保存在 1126B：`/opt/smartlab-face/data/announcement_config.json`。
+- 单个人员专属文案保存在人脸库 `known_faces/faces_meta.json` 的 `greeting` 字段。
+- 识别到已知人员时，优先播该人员专属文案；没有专属文案时播默认欢迎语。
+- 识别到陌生人时，如果“播报陌生人”关闭，仍记录事件和 HA 通知，但不会发布 MQTT TTS。
+- 上位机“参数”页可以读取/应用全局播报配置；“人脸管理”页可以为选中人员更新专属播报。
 
 常用检查命令：
 

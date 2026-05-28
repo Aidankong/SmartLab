@@ -68,6 +68,22 @@ class FaceHttpClient:
     def restart_service(self, module):
         return self.request_json("/api/maintenance/service/restart", method="POST", payload={"module": str(module)})
 
+    def get_announcement_config(self):
+        return self.request_json("/api/faces/announcement-config")
+
+    def set_announcement_config(self, known_spoken_text=None, unknown_spoken_enabled=None, unknown_spoken_text=None):
+        payload = {}
+        if known_spoken_text is not None:
+            payload["known_spoken_text"] = str(known_spoken_text)
+        if unknown_spoken_enabled is not None:
+            payload["unknown_spoken_enabled"] = bool(unknown_spoken_enabled)
+        if unknown_spoken_text is not None:
+            payload["unknown_spoken_text"] = str(unknown_spoken_text)
+        return self.request_json("/api/faces/announcement-config", method="POST", payload=payload)
+
+    def set_person_announcement(self, person, text):
+        return self.request_json("/api/faces/people/announcement", method="POST", payload={"person": str(person), "greeting": str(text)})
+
 
 class FaceSerialClient:
     def __init__(self, shell):
@@ -93,6 +109,22 @@ class FaceSerialClient:
 
     def apply_annotations(self, items):
         return self.shell.run_json(["face", "apply", "--items-json", json.dumps(list(items), ensure_ascii=False)])
+
+    def get_announcement_config(self):
+        return self.shell.run_json(["face", "announcement", "show"])
+
+    def set_announcement_config(self, known_spoken_text=None, unknown_spoken_enabled=None, unknown_spoken_text=None):
+        parts = ["face", "announcement", "set"]
+        if known_spoken_text is not None:
+            parts.extend(["--known-text", str(known_spoken_text)])
+        if unknown_spoken_enabled is not None:
+            parts.extend(["--unknown-enabled", "1" if bool(unknown_spoken_enabled) else "0"])
+        if unknown_spoken_text is not None:
+            parts.extend(["--unknown-text", str(unknown_spoken_text)])
+        return self.shell.run_json(parts)
+
+    def set_person_announcement(self, person, text):
+        return self.shell.run_json(["face", "person-announcement", "set", "--person", str(person), "--text", str(text)])
 
 
 class AnnotationQueue:

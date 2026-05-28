@@ -159,6 +159,81 @@ def schedule_smartlabctl(args):
     threading.Thread(target=worker, daemon=True).start()
 
 
+DEFAULT_ANNOUNCEMENT_CONFIG = {
+    "schema_version": 1,
+    "known_spoken_text": "欢迎回来",
+    "unknown_spoken_enabled": True,
+    "unknown_spoken_text": "注意，检测到陌生人进入实验室",
+}
+
+
+def parse_bool(value):
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, (int, float)):
+        return bool(value)
+    text = str(value).strip().lower()
+    if text in {"1", "true", "yes", "on"}:
+        return True
+    if text in {"0", "false", "no", "off"}:
+        return False
+    return bool(value)
+
+
+class FaceAnnouncementConfig:
+    def __init__(self, data_dir):
+        self.path = Path(data_dir) / "announcement_config.json"
+
+    def load(self):
+        config = dict(DEFAULT_ANNOUNCEMENT_CONFIG)
+        if self.path.exists():
+            try:
+                loaded = json.loads(self.path.read_text(encoding="utf-8"))
+                if isinstance(loaded, dict):
+                    config.update(loaded)
+            except (OSError, json.JSONDecodeError):
+                LOG.warning("Could not read announcement config: %s", self.path)
+        return self.normalize(config)
+
+    def normalize(self, config):
+        merged = dict(DEFAULT_ANNOUNCEMENT_CONFIG)
+        merged.update(config or {})
+        return {
+            "schema_version": 1,
+            "known_spoken_text": str(merged.get("known_spoken_text") or DEFAULT_ANNOUNCEMENT_CONFIG["known_spoken_text"]).strip(),
+            "unknown_spoken_enabled": parse_bool(merged.get("unknown_spoken_enabled", True)),
+            "unknown_spoken_text": str(merged.get("unknown_spoken_text") or DEFAULT_ANNOUNCEMENT_CONFIG["unknown_spoken_text"]).strip(),
+        }
+
+    def save(self, updates):
+        config = self.load()
+        for key in ("known_spoken_text", "unknown_spoken_enabled", "unknown_spoken_text"):
+            if key in updates and updates[key] is not None:
+                config[key] = updates[key]
+        config = self.normalize(config)
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        self.path.write_text(json.dumps(config, ensure_ascii=False, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+        return config
+
+
+def add_announcement_fields(match, config):
+    if match.get("is_known"):
+        spoken_text = str(match.get("greeting") or config.get("known_spoken_text") or DEFAULT_ANNOUNCEMENT_CONFIG["known_spoken_text"]).strip()
+        match["kind"] = "face_known"
+        match["announce"] = bool(spoken_text)
+        match["spoken_text"] = spoken_text
+        match["message"] = spoken_text
+        return match
+
+    message = str(config.get("unknown_spoken_text") or DEFAULT_ANNOUNCEMENT_CONFIG["unknown_spoken_text"]).strip()
+    enabled = parse_bool(config.get("unknown_spoken_enabled", True))
+    match["kind"] = "face_unknown"
+    match["announce"] = enabled
+    match["spoken_text"] = message if enabled else ""
+    match["message"] = message
+    return match
+
+
 class FaceStore:
     def __init__(self, data_dir, threshold=0.45):
         self.data_dir = Path(data_dir)
@@ -231,6 +306,23 @@ class FaceStore:
 
     def add(self, name, embedding, greeting=""):
         return self.add_sample(name, embedding, greeting)
+
+    def set_person_greeting(self, name, greeting):
+        person_name = str(name).strip()
+        if not person_name:
+            return {"ok": False, "error": "missing person"}
+        people = self.meta.setdefault("people", {})
+        if person_name not in people:
+            return {"ok": False, "error": "person not found", "person": person_name}
+        text = str(greeting or "").strip()
+        now = datetime.now().isoformat(timespec="seconds")
+        people[person_name]["greeting"] = text
+        people[person_name]["updated_at"] = now
+        self.save_meta()
+        if person_name in self.known:
+            self.known[person_name]["greeting"] = text
+            self.known[person_name]["updated_at"] = now
+        return {"ok": True, "person": person_name, "greeting": text}
 
     def add_sample(self, name, embedding, greeting="", image_path=None, sample_id=None):
         self.known_dir.mkdir(parents=True, exist_ok=True)
@@ -733,9 +825,11 @@ def recognize_image(image, detector, recognizer, store, data_dir):
     faces = detector.detect(image)
     results = []
     event_store = FaceEventStore(data_dir)
+    announcement = FaceAnnouncementConfig(data_dir).load()
     for face in faces:
         embedding = recognizer.extract(image, face)
         match = store.match(embedding)
+        add_announcement_fields(match, announcement)
         match["box"] = face["box"]
         match["detector_confidence"] = face.get("confidence", 0.0)
         event = event_store.add_event(image, face, embedding, match)
@@ -809,6 +903,7 @@ def parse_image_upload(headers, body):
 
 def make_handler(camera, detector, recognizer, store, data_dir):
     event_store = FaceEventStore(data_dir)
+    announcement_config = FaceAnnouncementConfig(data_dir)
 
     class SmartLabFaceHandler(BaseHTTPRequestHandler):
         server_version = "SmartLabFaceNode/0.1"
@@ -880,6 +975,10 @@ def make_handler(camera, detector, recognizer, store, data_dir):
                 self.send_json({"ok": True, "people": store.people_summary()})
                 return
 
+            if parsed.path == "/api/faces/announcement-config":
+                self.send_json({"ok": True, "config": announcement_config.load()})
+                return
+
             if parsed.path == "/api/maintenance/status":
                 self.send_json(run_smartlabctl_json(["status", "--json"], timeout=30))
                 return
@@ -933,6 +1032,23 @@ def make_handler(camera, detector, recognizer, store, data_dir):
                         self.send_json(preview_face_annotations(event_store, items))
                     else:
                         self.send_json(apply_face_annotations(event_store, store, items))
+                except Exception as exc:  # noqa: BLE001 - HTTP boundary should return JSON.
+                    self.send_error_json(400, str(exc))
+                return
+
+            if parsed.path == "/api/faces/announcement-config":
+                try:
+                    payload = json.loads(body.decode("utf-8") or "{}")
+                    self.send_json({"ok": True, "config": announcement_config.save(payload)})
+                except Exception as exc:  # noqa: BLE001 - HTTP boundary should return JSON.
+                    self.send_error_json(400, str(exc))
+                return
+
+            if parsed.path == "/api/faces/people/announcement":
+                try:
+                    payload = json.loads(body.decode("utf-8") or "{}")
+                    result = store.set_person_greeting(payload.get("person", ""), payload.get("greeting", ""))
+                    self.send_json(result, status=200 if result.get("ok") else 400)
                 except Exception as exc:  # noqa: BLE001 - HTTP boundary should return JSON.
                     self.send_error_json(400, str(exc))
                 return

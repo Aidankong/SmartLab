@@ -547,6 +547,29 @@ def face_people(_args):
     return face_api_json("/api/faces/people")
 
 
+def face_announcement_show(_args):
+    return face_api_json("/api/faces/announcement-config")
+
+
+def face_announcement_set(args):
+    payload = {}
+    if args.known_text is not None:
+        payload["known_spoken_text"] = args.known_text
+    if args.unknown_enabled is not None:
+        payload["unknown_spoken_enabled"] = str(args.unknown_enabled) == "1"
+    if args.unknown_text is not None:
+        payload["unknown_spoken_text"] = args.unknown_text
+    return face_api_json("/api/faces/announcement-config", method="POST", payload=payload)
+
+
+def face_person_announcement_set(args):
+    return face_api_json(
+        "/api/faces/people/announcement",
+        method="POST",
+        payload={"person": args.person, "greeting": args.text},
+    )
+
+
 def face_thumb(args):
     ok, content_type, body = face_api_bytes(f"/api/faces/events/{urllib.parse.quote(args.event_id)}/thumb")
     if not ok:
@@ -716,6 +739,21 @@ def build_parser():
     add_json_flag(face_events_parser)
     face_people_parser = face_sub.add_parser("people")
     add_json_flag(face_people_parser)
+    face_announcement_parser = face_sub.add_parser("announcement")
+    face_announcement_sub = face_announcement_parser.add_subparsers(dest="announcement_command", required=True)
+    face_announcement_show_parser = face_announcement_sub.add_parser("show")
+    add_json_flag(face_announcement_show_parser)
+    face_announcement_set_parser = face_announcement_sub.add_parser("set")
+    face_announcement_set_parser.add_argument("--known-text")
+    face_announcement_set_parser.add_argument("--unknown-enabled", choices=["0", "1"])
+    face_announcement_set_parser.add_argument("--unknown-text")
+    add_json_flag(face_announcement_set_parser)
+    face_person_announcement_parser = face_sub.add_parser("person-announcement")
+    face_person_announcement_sub = face_person_announcement_parser.add_subparsers(dest="person_announcement_command", required=True)
+    face_person_announcement_set_parser = face_person_announcement_sub.add_parser("set")
+    face_person_announcement_set_parser.add_argument("--person", required=True)
+    face_person_announcement_set_parser.add_argument("--text", required=True)
+    add_json_flag(face_person_announcement_set_parser)
     face_thumb_parser = face_sub.add_parser("thumb")
     face_thumb_parser.add_argument("--event-id", required=True)
     add_json_flag(face_thumb_parser)
@@ -760,6 +798,14 @@ def dispatch(args):
             return face_events(args)
         if args.face_command == "people":
             return face_people(args)
+        if args.face_command == "announcement":
+            if args.announcement_command == "show":
+                return face_announcement_show(args)
+            if args.announcement_command == "set":
+                return face_announcement_set(args)
+        if args.face_command == "person-announcement":
+            if args.person_announcement_command == "set":
+                return face_person_announcement_set(args)
         if args.face_command == "thumb":
             return face_thumb(args)
         if args.face_command == "annotate":

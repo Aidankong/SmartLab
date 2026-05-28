@@ -66,6 +66,20 @@ def build_face_annotate_parts(event_id, action, person="", greeting=""):
     return parts
 
 
+def build_announcement_set_parts(known_text="", unknown_enabled=True, unknown_text=""):
+    parts = ["face", "announcement", "set"]
+    if str(known_text).strip():
+        parts.extend(["--known-text", str(known_text).strip()])
+    parts.extend(["--unknown-enabled", "1" if bool(unknown_enabled) else "0"])
+    if str(unknown_text).strip():
+        parts.extend(["--unknown-text", str(unknown_text).strip()])
+    return parts
+
+
+def build_person_announcement_parts(person, text):
+    return ["face", "person-announcement", "set", "--person", str(person).strip(), "--text", str(text).strip()]
+
+
 def face_channel_label(http_available=False, serial_available=False):
     if http_available:
         return "HTTP"
@@ -151,11 +165,15 @@ class SmartLabSerialGUI:
         self.poll_var = tk.BooleanVar(value=False)
         self.poll_interval_var = tk.StringVar(value="1.0")
         self.ha_webhook_var = tk.StringVar(value="http://192.168.10.55:8123/api/webhook/face_detected")
+        self.known_announcement_var = tk.StringVar(value="欢迎回来")
+        self.unknown_announcement_enabled_var = tk.BooleanVar(value=True)
+        self.unknown_announcement_var = tk.StringVar(value="注意，检测到陌生人进入实验室")
         self.face_api_var = tk.StringVar(value="http://192.168.10.50:5000")
         self.face_filter_var = tk.StringVar(value="unknown")
         self.face_channel_var = tk.StringVar(value="离线")
         self.face_person_var = tk.StringVar(value="")
         self.face_new_person_var = tk.StringVar(value="")
+        self.face_greeting_var = tk.StringVar(value="")
         self.face_detail_var = tk.StringVar(value="未选择人脸事件")
         self.face_events = []
         self.face_people = []
@@ -253,6 +271,16 @@ class SmartLabSerialGUI:
         ttk.Label(face, text="HA Webhook").grid(row=1, column=0, padx=6, pady=8)
         ttk.Entry(face, textvariable=self.ha_webhook_var, width=62).grid(row=1, column=1, columnspan=4, sticky=tk.W, padx=6, pady=8)
         ttk.Button(face, text="应用人脸参数", command=self.set_face).grid(row=1, column=5, padx=10, pady=8)
+
+        announcement = ttk.LabelFrame(frame, text="播报文案")
+        announcement.pack(fill=tk.X, pady=(10, 0))
+        ttk.Label(announcement, text="默认欢迎语").grid(row=0, column=0, padx=6, pady=8, sticky=tk.W)
+        ttk.Entry(announcement, textvariable=self.known_announcement_var, width=26).grid(row=0, column=1, padx=6, pady=8, sticky=tk.W)
+        ttk.Checkbutton(announcement, text="播报陌生人", variable=self.unknown_announcement_enabled_var).grid(row=0, column=2, padx=6, pady=8)
+        ttk.Label(announcement, text="陌生人文案").grid(row=1, column=0, padx=6, pady=8, sticky=tk.W)
+        ttk.Entry(announcement, textvariable=self.unknown_announcement_var, width=48).grid(row=1, column=1, columnspan=2, padx=6, pady=8, sticky=tk.W)
+        ttk.Button(announcement, text="读取播报配置", command=self.refresh_announcement_config).grid(row=0, column=3, padx=10, pady=8)
+        ttk.Button(announcement, text="应用播报配置", command=self.apply_announcement_config).grid(row=1, column=3, padx=10, pady=8)
         return frame
 
     def _face_review_tab(self, parent):
@@ -299,6 +327,9 @@ class SmartLabSerialGUI:
         self.face_people_combo.pack(fill=tk.X, pady=(2, 8))
         ttk.Label(detail, text="新建/修正为").pack(anchor=tk.W)
         ttk.Entry(detail, textvariable=self.face_new_person_var, width=28).pack(fill=tk.X, pady=(2, 8))
+        ttk.Label(detail, text="专属播报").pack(anchor=tk.W)
+        ttk.Entry(detail, textvariable=self.face_greeting_var, width=28).pack(fill=tk.X, pady=(2, 8))
+        ttk.Button(detail, text="更新人员播报", command=self.apply_person_announcement).pack(fill=tk.X, pady=(0, 8))
         ttk.Button(detail, text="标为已知/修正", command=lambda: self.queue_face_annotation("assign_existing")).pack(fill=tk.X, pady=2)
         ttk.Button(detail, text="新建人员", command=lambda: self.queue_face_annotation("create_person")).pack(fill=tk.X, pady=2)
         ttk.Button(detail, text="保持陌生人", command=lambda: self.queue_face_annotation("keep_unknown")).pack(fill=tk.X, pady=2)
@@ -415,6 +446,61 @@ class SmartLabSerialGUI:
             )
         )
 
+    def face_clients_with_fallback(self):
+        base_url = self.face_api_var.get().strip()
+        return FaceHttpClient(base_url), FaceSerialClient(self.shell) if self.shell is not None else None
+
+    def refresh_announcement_config(self):
+        if self.command_running:
+            messagebox.showinfo("正在执行", "上一条命令还没有结束。")
+            return
+        self.command_running = True
+        self.busy_var.set("读取播报配置...")
+
+        def worker():
+            http_client, serial_client = self.face_clients_with_fallback()
+            try:
+                payload = http_client.get_announcement_config()
+                self.results.put(("announcement_config", "HTTP", payload, None))
+            except Exception as http_exc:
+                if serial_client is None:
+                    self.results.put(("face_error", "HTTP", http_exc, None))
+                    return
+                try:
+                    payload = serial_client.get_announcement_config()
+                    self.results.put(("announcement_config", "串口", payload, None))
+                except Exception as serial_exc:
+                    self.results.put(("face_error", "串口", serial_exc, None))
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    def apply_announcement_config(self):
+        if self.command_running:
+            messagebox.showinfo("正在执行", "上一条命令还没有结束。")
+            return
+        self.command_running = True
+        self.busy_var.set("应用播报配置...")
+        known_text = self.known_announcement_var.get()
+        unknown_enabled = self.unknown_announcement_enabled_var.get()
+        unknown_text = self.unknown_announcement_var.get()
+
+        def worker():
+            http_client, serial_client = self.face_clients_with_fallback()
+            try:
+                payload = http_client.set_announcement_config(known_text, unknown_enabled, unknown_text)
+                self.results.put(("announcement_config", "HTTP", payload, None))
+            except Exception as http_exc:
+                if serial_client is None:
+                    self.results.put(("face_error", "HTTP", http_exc, None))
+                    return
+                try:
+                    payload = serial_client.set_announcement_config(known_text, unknown_enabled, unknown_text)
+                    self.results.put(("announcement_config", "串口", payload, None))
+                except Exception as serial_exc:
+                    self.results.put(("face_error", "串口", serial_exc, None))
+
+        threading.Thread(target=worker, daemon=True).start()
+
     def selected_face_event(self):
         selected = self.face_tree.selection()
         if not selected:
@@ -424,6 +510,13 @@ class SmartLabSerialGUI:
             if str(event.get("event_id")) == event_id:
                 return event
         return None
+
+    def selected_or_entered_person(self):
+        event = self.selected_face_event()
+        person = self.face_new_person_var.get().strip() or self.face_person_var.get().strip()
+        if not person and event and event.get("classification") != "unknown":
+            person = str(event.get("name", "")).strip()
+        return person
 
     def face_serial_client(self):
         shell = self.require_shell()
@@ -490,6 +583,9 @@ class SmartLabSerialGUI:
             self.face_image_label.configure(text="选择事件后可加载缩略图", image="")
             return
         quality = event.get("quality", {})
+        person_name = str(event.get("name", "") or "")
+        person_info = next((person for person in self.face_people if person.get("name") == person_name), {})
+        self.face_greeting_var.set(person_info.get("greeting", ""))
         self.face_detail_var.set(
             "\n".join(
                 [
@@ -546,15 +642,47 @@ class SmartLabSerialGUI:
         if not event:
             messagebox.showwarning("未选择事件", "请先选择一条人脸事件。")
             return
-        person = self.face_new_person_var.get().strip() or self.face_person_var.get().strip()
+        person = self.selected_or_entered_person()
         if action in {"assign_existing", "create_person"} and not person:
             messagebox.showwarning("缺少人员", "请选择已有人员或输入新人员名称。")
             return
         item = {"event_id": event["event_id"], "action": action}
         if person and action in {"assign_existing", "create_person", "reassign"}:
             item["person"] = person
+        greeting = self.face_greeting_var.get().strip()
+        if greeting and action in {"assign_existing", "create_person", "reassign"}:
+            item["greeting"] = greeting
         self.face_queue.add(item)
         self.refresh_face_queue()
+
+    def apply_person_announcement(self):
+        person = self.selected_or_entered_person()
+        if not person:
+            messagebox.showwarning("缺少人员", "请选择已有人员或输入人员名称。")
+            return
+        if self.command_running:
+            messagebox.showinfo("正在执行", "上一条命令还没有结束。")
+            return
+        self.command_running = True
+        self.busy_var.set("更新人员播报...")
+        greeting = self.face_greeting_var.get()
+
+        def worker():
+            http_client, serial_client = self.face_clients_with_fallback()
+            try:
+                payload = http_client.set_person_announcement(person, greeting)
+                self.results.put(("person_announcement", "HTTP", payload, None))
+            except Exception as http_exc:
+                if serial_client is None:
+                    self.results.put(("face_error", "HTTP", http_exc, None))
+                    return
+                try:
+                    payload = serial_client.set_person_announcement(person, greeting)
+                    self.results.put(("person_announcement", "串口", payload, None))
+                except Exception as serial_exc:
+                    self.results.put(("face_error", "串口", serial_exc, None))
+
+        threading.Thread(target=worker, daemon=True).start()
 
     def refresh_face_queue(self):
         for item in self.face_queue_tree.get_children():
@@ -622,6 +750,22 @@ class SmartLabSerialGUI:
                 elif kind == "face_thumb":
                     _kind, channel, _event_id, image_bytes = item
                     self.show_face_thumb(image_bytes, channel)
+                elif kind == "announcement_config":
+                    _kind, channel, payload, _unused = item
+                    self.face_channel_var.set(channel)
+                    config = payload.get("config", {})
+                    if "known_spoken_text" in config:
+                        self.known_announcement_var.set(config.get("known_spoken_text", ""))
+                    if "unknown_spoken_enabled" in config:
+                        self.unknown_announcement_enabled_var.set(bool(config.get("unknown_spoken_enabled")))
+                    if "unknown_spoken_text" in config:
+                        self.unknown_announcement_var.set(config.get("unknown_spoken_text", ""))
+                    self.write_output(json.dumps(payload, ensure_ascii=False, indent=2, sort_keys=True))
+                elif kind == "person_announcement":
+                    _kind, channel, payload, _unused = item
+                    self.face_channel_var.set(channel)
+                    self.write_output(json.dumps(payload, ensure_ascii=False, indent=2, sort_keys=True))
+                    self.refresh_face_events()
                 elif kind == "face_error":
                     _kind, channel, value, _unused = item
                     self.face_channel_var.set(face_channel_label(channel == "HTTP", self.shell is not None))

@@ -81,6 +81,19 @@ class SerialGuiTests(unittest.TestCase):
 
         self.assertEqual(parts, ["face", "annotate", "--event-id", "event-1", "--action", "assign_existing", "--person", "Aidan"])
 
+    def test_build_announcement_set_parts_includes_text_and_unknown_toggle(self):
+        parts = self.mod.build_announcement_set_parts("欢迎回来", False, "有人来了")
+
+        self.assertEqual(
+            parts,
+            ["face", "announcement", "set", "--known-text", "欢迎回来", "--unknown-enabled", "0", "--unknown-text", "有人来了"],
+        )
+
+    def test_build_person_announcement_parts(self):
+        parts = self.mod.build_person_announcement_parts("Aidan", "欢迎回来，实验室已准备好")
+
+        self.assertEqual(parts, ["face", "person-announcement", "set", "--person", "Aidan", "--text", "欢迎回来，实验室已准备好"])
+
     def test_face_channel_label_prefers_http_then_serial(self):
         self.assertEqual(self.mod.face_channel_label(http_available=True, serial_available=True), "HTTP")
         self.assertEqual(self.mod.face_channel_label(http_available=False, serial_available=True), "串口")

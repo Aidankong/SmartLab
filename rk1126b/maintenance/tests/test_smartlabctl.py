@@ -182,6 +182,59 @@ network={
         self.assertEqual(captured["body"]["items"][0]["event_id"], "event-1")
         self.assertEqual(captured["body"]["items"][0]["person"], "Aidan")
 
+    def test_face_announcement_show_and_set_call_local_face_api(self):
+        captured = []
+
+        def fake_urlopen(request, timeout):
+            captured.append((request.full_url, request.get_method(), request.data))
+            return FakeHttpResponse('{"ok":true,"config":{"known_spoken_text":"欢迎回来"}}'.encode("utf-8"))
+
+        show_args = self.mod.build_parser().parse_args(["face", "announcement", "show", "--json"])
+        set_args = self.mod.build_parser().parse_args(
+            [
+                "face",
+                "announcement",
+                "set",
+                "--known-text",
+                "欢迎回来",
+                "--unknown-enabled",
+                "0",
+                "--unknown-text",
+                "有人来了",
+                "--json",
+            ]
+        )
+        with mock.patch.object(self.mod.urllib.request, "urlopen", side_effect=fake_urlopen):
+            show = self.mod.dispatch(show_args)
+            changed = self.mod.dispatch(set_args)
+
+        self.assertTrue(show["ok"])
+        self.assertTrue(changed["ok"])
+        self.assertEqual(captured[0][:2], ("http://127.0.0.1:5000/api/faces/announcement-config", "GET"))
+        self.assertEqual(captured[1][:2], ("http://127.0.0.1:5000/api/faces/announcement-config", "POST"))
+        self.assertEqual(
+            json.loads(captured[1][2].decode("utf-8")),
+            {"known_spoken_text": "欢迎回来", "unknown_spoken_enabled": False, "unknown_spoken_text": "有人来了"},
+        )
+
+    def test_face_person_announcement_set_posts_person_payload(self):
+        captured = {}
+
+        def fake_urlopen(request, timeout):
+            captured["url"] = request.full_url
+            captured["body"] = json.loads(request.data.decode("utf-8"))
+            return FakeHttpResponse(b'{"ok":true,"person":"Aidan"}')
+
+        args = self.mod.build_parser().parse_args(
+            ["face", "person-announcement", "set", "--person", "Aidan", "--text", "欢迎回来，实验室已准备好", "--json"]
+        )
+        with mock.patch.object(self.mod.urllib.request, "urlopen", side_effect=fake_urlopen):
+            result = self.mod.dispatch(args)
+
+        self.assertTrue(result["ok"])
+        self.assertEqual(captured["url"], "http://127.0.0.1:5000/api/faces/people/announcement")
+        self.assertEqual(captured["body"], {"person": "Aidan", "greeting": "欢迎回来，实验室已准备好"})
+
     def test_face_api_unavailable_returns_json_payload(self):
         args = self.mod.build_parser().parse_args(["face", "people", "--json"])
         with mock.patch.object(self.mod.urllib.request, "urlopen", side_effect=OSError("offline")):
