@@ -109,6 +109,18 @@ class SmartLabWebConsoleScaffoldTests(unittest.TestCase):
 
         self.assertIn('button.setAttribute("aria-selected"', js)
         self.assertIn("page.hidden =", js)
+        self.assertIn('addEventListener("keydown"', js)
+        for key in ("ArrowRight", "ArrowLeft", "Home", "End"):
+            self.assertIn(key, js)
+        self.assertIn(".focus()", js)
+
+    def test_app_preserves_fetch_error_message_after_degraded_render(self):
+        static_dir = MODULE_PATH.parents[0] / "static"
+        js = (static_dir / "app.js").read_text(encoding="utf-8")
+
+        self.assertIn("function renderOverview(lastRefreshText)", js)
+        self.assertIn("renderOverview(error.message)", js)
+        self.assertNotIn('setText("#lastRefresh", error.message)', js)
 
     def test_app_json_errors_use_http_status_when_payload_is_not_json(self):
         static_dir = MODULE_PATH.parents[0] / "static"

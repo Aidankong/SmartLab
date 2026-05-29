@@ -75,13 +75,40 @@ function setActiveTab(tab) {
   });
 }
 
+function focusTabByIndex(tabs, index) {
+  const nextTab = tabs[index];
+  if (!nextTab) {
+    return;
+  }
+  setActiveTab(nextTab.dataset.tab);
+  nextTab.focus();
+}
+
+function handleTabKeydown(event, tabs, currentIndex) {
+  if (event.key === "ArrowRight") {
+    event.preventDefault();
+    focusTabByIndex(tabs, (currentIndex + 1) % tabs.length);
+  } else if (event.key === "ArrowLeft") {
+    event.preventDefault();
+    focusTabByIndex(tabs, (currentIndex - 1 + tabs.length) % tabs.length);
+  } else if (event.key === "Home") {
+    event.preventDefault();
+    focusTabByIndex(tabs, 0);
+  } else if (event.key === "End") {
+    event.preventDefault();
+    focusTabByIndex(tabs, tabs.length - 1);
+  }
+}
+
 function initTabs() {
-  qsa(".nav-tabs [data-tab]").forEach((button) => {
+  const tabs = qsa(".nav-tabs [data-tab]");
+  tabs.forEach((button, index) => {
     button.addEventListener("click", () => setActiveTab(button.dataset.tab));
+    button.addEventListener("keydown", (event) => handleTabKeydown(event, tabs, index));
   });
 }
 
-function renderOverview() {
+function renderOverview(lastRefreshText) {
   const health = state.health || {};
   const face = health.face || {};
   const ha = health.homeassistant || {};
@@ -93,7 +120,9 @@ function renderOverview() {
   setText("#pendingEvents", String(state.queue.length || face.unknown_events || 0));
   setText("#deviceIp", device.ip || "未知");
   setText("#deviceUptime", device.uptime || "未知");
-  setText("#lastRefresh", `刷新于 ${formatRefreshTime()}`);
+  if (lastRefreshText) {
+    setText("#lastRefresh", lastRefreshText);
+  }
 }
 
 async function initOverview() {
@@ -101,12 +130,12 @@ async function initOverview() {
   try {
     state.health = await apiJson("/api/console/health");
     updateConnectionStatus(state.health.ok ? "success" : "warning", state.health.ok ? "运行正常" : "状态异常");
+    renderOverview(`刷新于 ${formatRefreshTime()}`);
   } catch (error) {
     state.health = null;
     updateConnectionStatus("danger", "连接失败");
-    setText("#lastRefresh", error.message);
+    renderOverview(error.message);
   }
-  renderOverview();
 }
 
 document.addEventListener("DOMContentLoaded", () => {
