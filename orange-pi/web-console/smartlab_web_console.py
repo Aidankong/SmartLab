@@ -4,12 +4,21 @@
 import argparse
 import json
 import os
+import re
+import subprocess
+import urllib.error
+import urllib.request
 from dataclasses import dataclass
 from pathlib import Path
 
 
 DEFAULT_STATIC_DIR = Path(__file__).resolve().parent / "static"
 DEFAULT_ANNOUNCEMENTS_PATH = Path("/etc/smartlab/announcements.json")
+SECRET_PATTERNS = [
+    (re.compile(r"(password\s*=\s*)([^\s]+)", re.IGNORECASE), r"\1<redacted>"),
+    (re.compile(r"(token\s+)([^\s]+)", re.IGNORECASE), r"\1<redacted>"),
+    (re.compile(r"(Authorization:\s*)([^\r\n]+)", re.IGNORECASE), r"\1<redacted>"),
+]
 
 
 @dataclass
@@ -34,6 +43,65 @@ def config_from_env(environ=None):
         face_api_base=environ.get("SMARTLAB_FACE_API", "http://127.0.0.1:5000").rstrip("/"),
         ha_base=environ.get("SMARTLAB_HA_BASE", "http://127.0.0.1:8123").rstrip("/"),
     )
+
+
+def redact_secrets(value):
+    redacted = str(value)
+    for pattern, replacement in SECRET_PATTERNS:
+        redacted = pattern.sub(replacement, redacted)
+    return redacted
+
+
+def fetch_json(url, method="GET", payload=None, timeout=5, urlopen=urllib.request.urlopen):
+    headers = {"Accept": "application/json"}
+    data = None
+    if payload is not None:
+        data = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+        headers["Content-Type"] = "application/json; charset=utf-8"
+    request = urllib.request.Request(url, data=data, headers=headers, method=method)
+    with urlopen(request, timeout=timeout) as response:
+        body = response.read()
+    if not body:
+        return {}
+    return json.loads(body.decode("utf-8"))
+
+
+def fetch_bytes(url, timeout=5, urlopen=urllib.request.urlopen):
+    request = urllib.request.Request(url)
+    with urlopen(request, timeout=timeout) as response:
+        return response.read(), dict(response.headers)
+
+
+def run_command(parts, timeout=10, runner=subprocess.run):
+    try:
+        completed = runner(
+            list(parts),
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=timeout,
+            check=False,
+        )
+    except subprocess.TimeoutExpired:
+        return {
+            "ok": False,
+            "code": "command_timeout",
+            "error": "command timed out",
+        }
+    except OSError as exc:
+        return {
+            "ok": False,
+            "code": "command_error",
+            "error": redact_secrets(exc),
+        }
+    return {
+        "ok": completed.returncode == 0,
+        "code": "ok" if completed.returncode == 0 else "command_failed",
+        "returncode": completed.returncode,
+        "stdout": redact_secrets(completed.stdout),
+        "stderr": redact_secrets(completed.stderr),
+    }
 
 
 def json_response(payload, status=200, headers=None):

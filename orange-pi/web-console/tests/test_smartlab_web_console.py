@@ -91,3 +91,48 @@ class SmartLabWebConsoleScaffoldTests(unittest.TestCase):
         config = mod.config_from_env({"SMARTLAB_CONSOLE_PORT": "not-a-number"})
 
         self.assertEqual(config.port, 8080)
+
+    def test_redact_secrets_masks_password_token_and_authorization(self):
+        value = "wifi password=11223344 token abc Authorization: Bearer secret"
+
+        redacted = self.mod.redact_secrets(value)
+
+        self.assertNotIn("11223344", redacted)
+        self.assertNotIn("Bearer secret", redacted)
+        self.assertIn("password=<redacted>", redacted)
+        self.assertIn("Authorization: <redacted>", redacted)
+
+    def test_fetch_json_returns_payload_and_status(self):
+        calls = []
+
+        class FakeResponse:
+            headers = {"Content-Type": "application/json"}
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, exc_type, exc, tb):
+                return False
+
+            def read(self):
+                return b'{"status":"ok"}'
+
+        def fake_urlopen(request, timeout):
+            calls.append((request.full_url, timeout))
+            return FakeResponse()
+
+        payload = self.mod.fetch_json(
+            "http://face/api/health", urlopen=fake_urlopen, timeout=3
+        )
+
+        self.assertEqual(payload, {"status": "ok"})
+        self.assertEqual(calls, [("http://face/api/health", 3)])
+
+    def test_run_command_timeout_is_reported_as_single_object(self):
+        def fake_run(*args, **kwargs):
+            raise self.mod.subprocess.TimeoutExpired(["systemctl"], 5)
+
+        result = self.mod.run_command(["systemctl"], runner=fake_run, timeout=5)
+
+        self.assertFalse(result["ok"])
+        self.assertEqual(result["code"], "command_timeout")
