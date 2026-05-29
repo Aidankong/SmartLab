@@ -15,6 +15,7 @@ The current Orange Pi camera path uses the RK3588 CSI pipeline through GStreamer
 
 ```sh
 CAMERA_DEVICE="gst:v4l2src device=/dev/video-camera0 io-mode=4 ! video/x-raw,format=NV12,width=1280,height=720,framerate=30/1 ! videoconvert ! video/x-raw,format=BGR ! appsink drop=true sync=false max-buffers=1"
+CAMERA_ROTATE="270"
 ```
 
 Check the camera with:
@@ -40,6 +41,8 @@ Orange Pi currently runs the face API, can capture snapshots, and has the OpenCV
 /opt/smartlab-face/models/face_detection_yunet_2023mar.onnx
 /opt/smartlab-face/models/face_recognition_sface_2021dec.onnx
 ```
+
+On the current Ubuntu/OpenCV 4.5.4 image, YuNet loads but fails during runtime DNN inference. The face node keeps YuNet as the preferred detector, preloads the Haar cascade as a fallback, and automatically switches to `opencv_cascade` if YuNet fails. SFace still runs, but cascade detections do not provide landmarks, so first-pass matching uses the grayscale embedding fallback until OpenCV/YuNet is upgraded.
 
 The remaining migration item is the private face database. After RK1126B is reachable again, copy these paths:
 

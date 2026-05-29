@@ -57,6 +57,27 @@ def parse_camera_device(value):
     return text
 
 
+def parse_rotation(value):
+    degrees = int(str(value).strip() or "0") % 360
+    if degrees not in {0, 90, 180, 270}:
+        raise ValueError("camera rotation must be one of 0, 90, 180, or 270")
+    return degrees
+
+
+def rotate_image(image, degrees):
+    degrees = parse_rotation(degrees)
+    if degrees == 0:
+        return image
+    if cv2 is None:
+        raise RuntimeError("OpenCV is not available")
+    flags = {
+        90: cv2.ROTATE_90_CLOCKWISE,
+        180: cv2.ROTATE_180,
+        270: cv2.ROTATE_90_COUNTERCLOCKWISE,
+    }
+    return cv2.rotate(image, flags[degrees])
+
+
 def find_cascade_path(model_dir, env_path=None):
     candidates = []
     if env_path:
@@ -443,12 +464,12 @@ class FaceDetector:
                 LOG.warning("YuNet detector could not be loaded: %s", exc)
                 self.yunet = None
 
-        if self.yunet is None and self.cascade_path and cv2 is not None:
+        if self.cascade_path and cv2 is not None:
             self.cascade = cv2.CascadeClassifier(str(self.cascade_path))
             if self.cascade.empty():
                 LOG.warning("Cascade file could not be loaded: %s", self.cascade_path)
                 self.cascade = None
-            else:
+            elif self.yunet is None:
                 self.backend = "opencv_cascade"
 
     @property
@@ -460,23 +481,45 @@ class FaceDetector:
             raise RuntimeError("OpenCV is not available")
         if self.yunet is not None:
             height, width = image.shape[:2]
+            target_width, target_height = self.input_size
+            detect_image = image
+            scale_x = 1.0
+            scale_y = 1.0
             if (width, height) != self.input_size:
-                self.yunet.setInputSize((width, height))
-                self.input_size = (width, height)
-            _, faces = self.yunet.detect(image)
-            if faces is None:
-                return []
-            results = []
-            for face in faces:
-                x, y, w, h = face[:4]
-                results.append(
-                    {
-                        "box": [int(x), int(y), int(x + w), int(y + h)],
-                        "confidence": float(face[-1]),
-                        "raw": face.astype(np.float32),
-                    }
-                )
-            return results
+                detect_image = cv2.resize(image, self.input_size, interpolation=cv2.INTER_AREA)
+                scale_x = float(width) / float(target_width)
+                scale_y = float(height) / float(target_height)
+            try:
+                self.yunet.setInputSize(self.input_size)
+                _, faces = self.yunet.detect(detect_image)
+                if faces is None:
+                    return []
+                results = []
+                for face in faces:
+                    raw = face.astype(np.float32).copy()
+                    raw[0] *= scale_x
+                    raw[2] *= scale_x
+                    raw[1] *= scale_y
+                    raw[3] *= scale_y
+                    for idx in range(4, min(len(raw) - 1, 14), 2):
+                        raw[idx] *= scale_x
+                        raw[idx + 1] *= scale_y
+                    x, y, w, h = raw[:4]
+                    results.append(
+                        {
+                            "box": [int(x), int(y), int(x + w), int(y + h)],
+                            "confidence": float(raw[-1]),
+                            "raw": raw,
+                        }
+                    )
+                return results
+            except Exception as exc:  # noqa: BLE001 - fallback keeps field service alive.
+                LOG.warning("YuNet detector failed; falling back to cascade detector: %s", exc)
+                self.yunet = None
+                if self.cascade is not None:
+                    self.backend = "opencv_cascade"
+                else:
+                    self.backend = "unavailable"
 
         if self.cascade is None:
             return []
@@ -539,11 +582,12 @@ def extract_embedding(face_image, size=32):
 
 
 class CameraReader:
-    def __init__(self, device, width=640, height=480, fps=15):
+    def __init__(self, device, width=640, height=480, fps=15, rotate=0):
         self.device = device
         self.width = int(width)
         self.height = int(height)
         self.fps = int(fps)
+        self.rotate = parse_rotation(rotate)
         self._cap = None
         self._lock = threading.Lock()
 
@@ -580,7 +624,7 @@ class CameraReader:
                 ok, frame = cap.read()
             if not ok:
                 raise RuntimeError(f"Cannot read frame from {self.device}")
-            return frame
+            return rotate_image(frame, self.rotate)
 
     def release(self):
         if self._cap is not None:
@@ -1276,6 +1320,9 @@ def build_arg_parser():
     parser.add_argument("--width", type=int, default=int(os.environ.get("CAMERA_WIDTH", "640")))
     parser.add_argument("--height", type=int, default=int(os.environ.get("CAMERA_HEIGHT", "480")))
     parser.add_argument("--fps", type=int, default=int(os.environ.get("CAMERA_FPS", "15")))
+    parser.add_argument("--rotate", type=parse_rotation, default=parse_rotation(os.environ.get("CAMERA_ROTATE", "0")))
+    parser.add_argument("--detector-width", type=int, default=int(os.environ.get("FACE_DETECTOR_WIDTH", "640")))
+    parser.add_argument("--detector-height", type=int, default=int(os.environ.get("FACE_DETECTOR_HEIGHT", "480")))
     parser.add_argument("--data-dir", default=str(DEFAULT_DATA_DIR))
     parser.add_argument("--model-dir", default=str(DEFAULT_MODEL_DIR))
     parser.add_argument("--cascade", default=os.environ.get("FACE_CASCADE", ""))
@@ -1302,8 +1349,8 @@ def main(argv=None):
     yunet_path = find_model_path(model_dir, args.yunet_model, "face_detection_yunet_2023mar.onnx")
     sface_path = find_model_path(model_dir, args.sface_model, "face_recognition_sface_2021dec.onnx")
 
-    camera = CameraReader(parse_camera_device(args.camera), args.width, args.height, args.fps)
-    detector = FaceDetector(cascade_path, yunet_path, input_size=(args.width, args.height), score_threshold=args.detector_threshold)
+    camera = CameraReader(parse_camera_device(args.camera), args.width, args.height, args.fps, args.rotate)
+    detector = FaceDetector(cascade_path, yunet_path, input_size=(args.detector_width, args.detector_height), score_threshold=args.detector_threshold)
     recognizer = FaceRecognizer(sface_path)
     store = FaceStore(data_dir, args.similarity_threshold)
 

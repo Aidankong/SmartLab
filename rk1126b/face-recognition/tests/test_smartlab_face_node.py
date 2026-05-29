@@ -80,14 +80,107 @@ class FakeCv2ForCamera:
     CAP_PROP_FRAME_WIDTH = 3
     CAP_PROP_FRAME_HEIGHT = 4
     CAP_PROP_FPS = 5
+    ROTATE_90_CLOCKWISE = 90
+    ROTATE_180 = 180
+    ROTATE_90_COUNTERCLOCKWISE = 270
 
     def __init__(self):
         self.calls = []
+        self.rotate_calls = []
 
     def VideoCapture(self, device, api):
         capture = FakeCapture(device, api)
         self.calls.append(capture)
         return capture
+
+    def rotate(self, image, flag):
+        self.rotate_calls.append((image.shape, flag))
+        if flag in {self.ROTATE_90_CLOCKWISE, self.ROTATE_90_COUNTERCLOCKWISE}:
+            return np.zeros((image.shape[1], image.shape[0], image.shape[2]), dtype=image.dtype)
+        return np.zeros_like(image)
+
+
+class FakeCv2ForDetector:
+    INTER_AREA = 3
+
+    def __init__(self):
+        self.resize_calls = []
+
+    def resize(self, image, size, interpolation=None):
+        self.resize_calls.append((image.shape, size, interpolation))
+        width, height = size
+        return np.zeros((height, width, image.shape[2]), dtype=image.dtype)
+
+
+class FakeYuNet:
+    def __init__(self):
+        self.input_sizes = []
+        self.detect_shapes = []
+
+    def setInputSize(self, size):
+        self.input_sizes.append(size)
+
+    def detect(self, image):
+        self.detect_shapes.append(image.shape)
+        face = np.array(
+            [
+                10.0,
+                20.0,
+                100.0,
+                80.0,
+                15.0,
+                25.0,
+                95.0,
+                25.0,
+                55.0,
+                60.0,
+                30.0,
+                90.0,
+                85.0,
+                90.0,
+                0.93,
+            ],
+            dtype=np.float32,
+        )
+        return 1, np.array([face], dtype=np.float32)
+
+
+class FailingYuNet(FakeYuNet):
+    def detect(self, image):
+        self.detect_shapes.append(image.shape)
+        raise RuntimeError("dnn backend failed")
+
+
+class FakeCascade:
+    def __init__(self):
+        self.calls = []
+
+    def empty(self):
+        return False
+
+    def detectMultiScale(self, gray, scaleFactor, minNeighbors, minSize):
+        self.calls.append((gray.shape, scaleFactor, minNeighbors, minSize))
+        return [(4, 5, 20, 24)]
+
+
+class FakeCv2ForDetectorFallback(FakeCv2ForDetector):
+    COLOR_BGR2GRAY = 6
+
+    def cvtColor(self, image, code):
+        return np.zeros(image.shape[:2], dtype=np.uint8)
+
+
+class FakeCv2ForDetectorInit(FakeCv2ForDetectorFallback):
+    def __init__(self):
+        super().__init__()
+        self.cascade_paths = []
+
+    def FaceDetectorYN_create(self, *args, **kwargs):
+        return FakeYuNet()
+
+    def CascadeClassifier(self, path):
+        self.cascade_paths.append(path)
+        return FakeCascade()
 
 
 class FaceHttpServer:
@@ -120,6 +213,19 @@ class SmartLabFaceNodeTests(unittest.TestCase):
         self.assertEqual(node.parse_camera_device("0"), 0)
         self.assertEqual(node.parse_camera_device(" 2 "), 2)
         self.assertEqual(node.parse_camera_device("/dev/video52"), "/dev/video52")
+
+    def test_detector_size_defaults_independently_from_camera_size(self):
+        node = load_module()
+        args = node.build_arg_parser().parse_args(["--width", "1280", "--height", "720"])
+
+        self.assertEqual((args.width, args.height), (1280, 720))
+        self.assertEqual((args.detector_width, args.detector_height), (640, 480))
+
+    def test_camera_rotation_argument_defaults_to_zero(self):
+        node = load_module()
+        args = node.build_arg_parser().parse_args([])
+
+        self.assertEqual(args.rotate, 0)
 
     def test_face_store_persists_and_matches_registered_embeddings(self):
         node = load_module()
@@ -366,6 +472,76 @@ class SmartLabFaceNodeTests(unittest.TestCase):
             fake_cv2.calls[0].props,
             [(fake_cv2.CAP_PROP_FRAME_WIDTH, 640), (fake_cv2.CAP_PROP_FRAME_HEIGHT, 480), (fake_cv2.CAP_PROP_FPS, 15)],
         )
+
+    def test_camera_reader_rotates_frames_when_configured(self):
+        node = load_module()
+        fake_cv2 = FakeCv2ForCamera()
+        original_cv2 = node.cv2
+        node.cv2 = fake_cv2
+        try:
+            reader = node.CameraReader("/dev/video0", width=640, height=480, fps=15, rotate=90)
+            frame = reader.read()
+        finally:
+            node.cv2 = original_cv2
+
+        self.assertEqual(frame.shape, (10, 10, 3))
+        self.assertEqual(fake_cv2.rotate_calls, [((10, 10, 3), fake_cv2.ROTATE_90_CLOCKWISE)])
+
+    def test_yunet_detector_resizes_to_fixed_input_and_scales_faces_back(self):
+        node = load_module()
+        fake_cv2 = FakeCv2ForDetector()
+        original_cv2 = node.cv2
+        node.cv2 = fake_cv2
+        try:
+            detector = node.FaceDetector(input_size=(640, 480))
+            detector.yunet = FakeYuNet()
+            image = np.zeros((720, 1280, 3), dtype=np.uint8)
+
+            faces = detector.detect(image)
+        finally:
+            node.cv2 = original_cv2
+
+        self.assertEqual(detector.yunet.input_sizes, [(640, 480)])
+        self.assertEqual(detector.yunet.detect_shapes, [(480, 640, 3)])
+        self.assertEqual(faces[0]["box"], [20, 30, 220, 150])
+        np.testing.assert_allclose(
+            faces[0]["raw"][:14],
+            np.array([20, 30, 200, 120, 30, 37.5, 190, 37.5, 110, 90, 60, 135, 170, 135], dtype=np.float32),
+        )
+        self.assertAlmostEqual(faces[0]["confidence"], 0.93, places=2)
+
+    def test_yunet_runtime_error_falls_back_to_cascade_detector(self):
+        node = load_module()
+        fake_cv2 = FakeCv2ForDetectorFallback()
+        original_cv2 = node.cv2
+        node.cv2 = fake_cv2
+        try:
+            detector = node.FaceDetector(input_size=(640, 480))
+            detector.yunet = FailingYuNet()
+            detector.cascade = FakeCascade()
+
+            faces = detector.detect(np.zeros((720, 1280, 3), dtype=np.uint8))
+        finally:
+            node.cv2 = original_cv2
+
+        self.assertEqual(faces, [{"box": [4, 5, 24, 29], "confidence": 0.9}])
+        self.assertIsNone(detector.yunet)
+        self.assertEqual(detector.backend, "opencv_cascade")
+
+    def test_detector_preloads_cascade_even_when_yunet_loads(self):
+        node = load_module()
+        fake_cv2 = FakeCv2ForDetectorInit()
+        original_cv2 = node.cv2
+        node.cv2 = fake_cv2
+        try:
+            detector = node.FaceDetector(cascade_path="fallback.xml", yunet_path="yunet.onnx", input_size=(640, 480))
+        finally:
+            node.cv2 = original_cv2
+
+        self.assertIsNotNone(detector.yunet)
+        self.assertIsNotNone(detector.cascade)
+        self.assertEqual(detector.backend, "opencv_yunet")
+        self.assertEqual(fake_cv2.cascade_paths, ["fallback.xml"])
 
     def test_face_event_store_lists_and_updates_annotation_status(self):
         node = load_module()
