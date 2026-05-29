@@ -220,12 +220,17 @@ class FaceAnnouncementConfig:
 
     def load(self):
         config = dict(DEFAULT_ANNOUNCEMENT_CONFIG)
-        path = self.path if self.path.exists() else self.legacy_path
-        if path.exists():
+        paths = [self.path]
+        if self.legacy_path != self.path:
+            paths.append(self.legacy_path)
+        for path in paths:
+            if not path.exists():
+                continue
             try:
                 loaded = json.loads(path.read_text(encoding="utf-8"))
                 if isinstance(loaded, dict):
                     config.update(loaded)
+                    break
             except (OSError, json.JSONDecodeError):
                 LOG.warning("Could not read announcement config: %s", path)
         return self.normalize(config)
@@ -304,7 +309,19 @@ class FaceAnnouncementConfig:
             "stranger_text": config["stranger_text"],
             "people": config["people"],
         }
-        self.path.write_text(json.dumps(new_schema, ensure_ascii=False, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+        temp_path = self.path.with_name(f".{self.path.name}.{uuid.uuid4().hex}.tmp")
+        try:
+            with temp_path.open("w", encoding="utf-8") as f:
+                f.write(json.dumps(new_schema, ensure_ascii=False, indent=2, sort_keys=True) + "\n")
+                f.flush()
+                os.fsync(f.fileno())
+            os.replace(temp_path, self.path)
+        finally:
+            try:
+                if temp_path.exists():
+                    temp_path.unlink()
+            except OSError:
+                LOG.warning("Could not remove temporary announcement config: %s", temp_path)
         return config
 
 

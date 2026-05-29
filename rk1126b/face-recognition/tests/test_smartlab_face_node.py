@@ -1,5 +1,6 @@
 import importlib.util
 import json
+import os
 import tempfile
 import threading
 import unittest
@@ -236,6 +237,19 @@ def http_json(url, payload=None):
 
 
 class SmartLabFaceNodeTests(unittest.TestCase):
+    def setUp(self):
+        self._announcement_config_dir = tempfile.TemporaryDirectory()
+        self._original_announcement_config = os.environ.get("SMARTLAB_ANNOUNCEMENTS_CONFIG")
+        self.announcement_config_path = Path(self._announcement_config_dir.name) / "announcements.json"
+        os.environ["SMARTLAB_ANNOUNCEMENTS_CONFIG"] = str(self.announcement_config_path)
+
+    def tearDown(self):
+        if self._original_announcement_config is None:
+            os.environ.pop("SMARTLAB_ANNOUNCEMENTS_CONFIG", None)
+        else:
+            os.environ["SMARTLAB_ANNOUNCEMENTS_CONFIG"] = self._original_announcement_config
+        self._announcement_config_dir.cleanup()
+
     def test_parse_camera_device_accepts_index_or_device_path(self):
         node = load_module()
 
@@ -406,6 +420,75 @@ class SmartLabFaceNodeTests(unittest.TestCase):
         self.assertEqual(config["known_spoken_text"], "欢迎回来")
         self.assertFalse(config["unknown_spoken_enabled"])
         self.assertEqual(config["people"]["Aidan"]["text"], "欢迎回来，Aidan")
+
+    def test_announcement_config_falls_back_to_legacy_when_primary_is_corrupt(self):
+        node = load_module()
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            data_dir = root / "data"
+            data_dir.mkdir()
+            primary_path = root / "announcements.json"
+            primary_path.write_text("{not valid json", encoding="utf-8")
+            (data_dir / "announcement_config.json").write_text(
+                json.dumps(
+                    {
+                        "known_spoken_text": "legacy known",
+                        "unknown_spoken_enabled": False,
+                        "unknown_spoken_text": "legacy unknown",
+                    }
+                ),
+                encoding="utf-8",
+            )
+
+            config = node.FaceAnnouncementConfig(data_dir, config_path=primary_path).load()
+
+        self.assertEqual(config["known_spoken_text"], "legacy known")
+        self.assertFalse(config["unknown_spoken_enabled"])
+        self.assertEqual(config["unknown_spoken_text"], "legacy unknown")
+
+    def test_announcement_config_save_replaces_target_atomically(self):
+        node = load_module()
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            data_dir = root / "data"
+            target_path = root / "announcements.json"
+            calls = []
+            original_replace = node.os.replace
+
+            def fake_replace(source, target):
+                calls.append((Path(source), Path(target)))
+                self.assertEqual(Path(source).parent, target_path.parent)
+                original_replace(source, target)
+
+            node.os.replace = fake_replace
+            try:
+                result = node.FaceAnnouncementConfig(data_dir, config_path=target_path).save(
+                    {
+                        "known_spoken_text": "欢迎回来",
+                        "unknown_spoken_enabled": False,
+                        "unknown_spoken_text": "检测到陌生人",
+                    }
+                )
+            finally:
+                node.os.replace = original_replace
+
+            payload = json.loads(target_path.read_text(encoding="utf-8"))
+            leftovers = [path for path in target_path.parent.iterdir() if path.name != target_path.name]
+
+        self.assertEqual(calls[0][1], target_path)
+        self.assertEqual(payload["default_known_text"], "欢迎回来")
+        self.assertFalse(payload["stranger_enabled"])
+        self.assertEqual(payload["stranger_text"], "检测到陌生人")
+        self.assertNotIn("known_spoken_text", payload)
+        self.assertEqual(leftovers, [])
+        self.assertFalse(result["unknown_spoken_enabled"])
+
+    def test_announcement_config_path_uses_test_env_path(self):
+        node = load_module()
+
+        self.assertEqual(node.announcement_config_path(), self.announcement_config_path)
 
     def test_add_announcement_fields_uses_person_override_before_default(self):
         node = load_module()
