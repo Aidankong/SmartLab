@@ -85,6 +85,9 @@ class ConsoleConfig:
     static_dir: Path = DEFAULT_STATIC_DIR
     announcements_path: Path = DEFAULT_ANNOUNCEMENTS_PATH
     admin_token: str = ""
+    mqtt_host: str = "127.0.0.1"
+    mqtt_port: int = 1883
+    mqtt_tts_topic: str = "smartlab/alerts/tts"
 
 
 def config_from_env(environ=None):
@@ -93,12 +96,19 @@ def config_from_env(environ=None):
         port = int(environ.get("SMARTLAB_CONSOLE_PORT", "8080"))
     except (TypeError, ValueError):
         port = 8080
+    try:
+        mqtt_port = int(environ.get("SMARTLAB_MQTT_PORT", "1883"))
+    except (TypeError, ValueError):
+        mqtt_port = 1883
     return ConsoleConfig(
         host=environ.get("SMARTLAB_CONSOLE_HOST", "0.0.0.0"),
         port=port,
         face_api_base=environ.get("SMARTLAB_FACE_API", "http://127.0.0.1:5000").rstrip("/"),
         ha_base=environ.get("SMARTLAB_HA_BASE", "http://127.0.0.1:8123").rstrip("/"),
         admin_token=environ.get("SMARTLAB_CONSOLE_ADMIN_TOKEN", ""),
+        mqtt_host=environ.get("SMARTLAB_MQTT_HOST", "127.0.0.1"),
+        mqtt_port=mqtt_port,
+        mqtt_tts_topic=environ.get("SMARTLAB_MQTT_TTS_TOPIC", "smartlab/alerts/tts"),
     )
 
 
@@ -267,6 +277,49 @@ def console_save_announcements(config, payload, fetcher=fetch_json):
         payload=legacy_payload,
         timeout=10,
     )
+
+
+def console_preview_announcement(config, payload, command_runner=None):
+    if not isinstance(payload, Mapping):
+        raise ValueError("preview payload must be a mapping")
+    command_runner = run_command if command_runner is None else command_runner
+    text = ""
+    for key in ("text", "spoken_text", "message", "default_known_text"):
+        if payload.get(key) is not None:
+            text = str(payload.get(key)).strip()
+            if text:
+                break
+    if not text:
+        raise ValueError("missing preview text")
+    text = text[:180]
+    message = json.dumps(
+        {
+            "kind": "announcement_preview",
+            "spoken_text": text,
+            "message": text,
+        },
+        ensure_ascii=False,
+    )
+    topic = str(getattr(config, "mqtt_tts_topic", "smartlab/alerts/tts") or "smartlab/alerts/tts")
+    result = dict(
+        _call_command(
+            command_runner,
+            [
+                "mosquitto_pub",
+                "-h",
+                str(getattr(config, "mqtt_host", "127.0.0.1") or "127.0.0.1"),
+                "-p",
+                str(getattr(config, "mqtt_port", 1883) or 1883),
+                "-t",
+                topic,
+                "-m",
+                message,
+            ],
+            timeout=5,
+        )
+    )
+    result.update({"preview": True, "spoken_text": text, "topic": topic})
+    return result
 
 
 def run_command(parts, timeout=10, runner=subprocess.run):
@@ -630,6 +683,9 @@ def make_handler(config):
                         console_apply_annotations(config, _items_from_payload(payload))
                     )
                     return
+                if path == "/api/console/announcements/preview":
+                    self.send_json_payload(console_preview_announcement(config, payload))
+                    return
                 if path == "/api/console/announcements":
                     self.send_json_payload(console_save_announcements(config, payload))
                     return
@@ -721,6 +777,9 @@ def build_parser():
     parser.add_argument("--static-dir", default=str(DEFAULT_STATIC_DIR))
     parser.add_argument("--announcements", default=str(DEFAULT_ANNOUNCEMENTS_PATH))
     parser.add_argument("--admin-token", default=config.admin_token)
+    parser.add_argument("--mqtt-host", default=config.mqtt_host)
+    parser.add_argument("--mqtt-port", type=int, default=config.mqtt_port)
+    parser.add_argument("--mqtt-tts-topic", default=config.mqtt_tts_topic)
     return parser
 
 
@@ -735,6 +794,9 @@ def main(argv=None):
         static_dir=Path(args.static_dir),
         announcements_path=Path(args.announcements),
         admin_token=args.admin_token,
+        mqtt_host=args.mqtt_host,
+        mqtt_port=args.mqtt_port,
+        mqtt_tts_topic=args.mqtt_tts_topic,
     )
     run_server(config)
 

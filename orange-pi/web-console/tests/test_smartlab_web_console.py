@@ -16,6 +16,9 @@ SMARTLAB_ENV_KEYS = (
     "SMARTLAB_FACE_API",
     "SMARTLAB_HA_BASE",
     "SMARTLAB_CONSOLE_ADMIN_TOKEN",
+    "SMARTLAB_MQTT_HOST",
+    "SMARTLAB_MQTT_PORT",
+    "SMARTLAB_MQTT_TTS_TOPIC",
 )
 
 
@@ -83,6 +86,9 @@ class SmartLabWebConsoleScaffoldTests(unittest.TestCase):
                 "SMARTLAB_FACE_API": "http://face.local:5000/",
                 "SMARTLAB_HA_BASE": "http://ha.local:8123/",
                 "SMARTLAB_CONSOLE_ADMIN_TOKEN": "secret-token",
+                "SMARTLAB_MQTT_HOST": "mqtt.local",
+                "SMARTLAB_MQTT_PORT": "1884",
+                "SMARTLAB_MQTT_TTS_TOPIC": "smartlab/test/tts",
             }
         )
 
@@ -91,6 +97,9 @@ class SmartLabWebConsoleScaffoldTests(unittest.TestCase):
         self.assertEqual(config.face_api_base, "http://face.local:5000")
         self.assertEqual(config.ha_base, "http://ha.local:8123")
         self.assertEqual(config.admin_token, "secret-token")
+        self.assertEqual(config.mqtt_host, "mqtt.local")
+        self.assertEqual(config.mqtt_port, 1884)
+        self.assertEqual(config.mqtt_tts_topic, "smartlab/test/tts")
 
     def test_invalid_env_port_does_not_break_import_and_falls_back(self):
         mod = load_module({"SMARTLAB_CONSOLE_PORT": "not-a-number"})
@@ -220,6 +229,56 @@ class SmartLabWebConsoleScaffoldTests(unittest.TestCase):
                 "people": {},
             },
         )
+
+    def test_console_announcement_preview_publishes_utf8_tts_message(self):
+        calls = []
+        config = self.mod.ConsoleConfig(
+            mqtt_host="mqtt.local",
+            mqtt_port=1884,
+            mqtt_tts_topic="smartlab/test/tts",
+        )
+
+        def fake_command(parts, **kwargs):
+            calls.append((list(parts), kwargs))
+            return {"ok": True, "code": "ok", "stdout": "", "stderr": ""}
+
+        result = self.mod.console_preview_announcement(
+            config,
+            {"spoken_text": "  欢迎回家  "},
+            command_runner=fake_command,
+        )
+
+        self.assertTrue(result["ok"])
+        self.assertTrue(result["preview"])
+        self.assertEqual(result["spoken_text"], "欢迎回家")
+        self.assertEqual(result["topic"], "smartlab/test/tts")
+        self.assertEqual(calls[0][0][:8], [
+            "mosquitto_pub",
+            "-h",
+            "mqtt.local",
+            "-p",
+            "1884",
+            "-t",
+            "smartlab/test/tts",
+            "-m",
+        ])
+        message = calls[0][0][8]
+        self.assertIn("欢迎回家".encode("utf-8"), message.encode("utf-8"))
+        self.assertNotIn("\\u", message)
+        self.assertEqual(
+            json.loads(message),
+            {
+                "kind": "announcement_preview",
+                "spoken_text": "欢迎回家",
+                "message": "欢迎回家",
+            },
+        )
+
+    def test_console_announcement_preview_rejects_empty_text(self):
+        config = self.mod.ConsoleConfig()
+
+        with self.assertRaises(ValueError):
+            self.mod.console_preview_announcement(config, {"text": "   "})
 
     def test_run_command_timeout_is_reported_as_single_object(self):
         def fake_run(*args, **kwargs):
@@ -672,6 +731,33 @@ class SmartLabWebConsoleScaffoldTests(unittest.TestCase):
         payload = json.loads(response["body"].decode("utf-8"))
         self.assertEqual(response["status"], 400)
         self.assertEqual(payload["code"], "invalid_input")
+
+    def test_handler_routes_announcement_preview_before_save(self):
+        calls = []
+        config = self.mod.ConsoleConfig()
+        original_preview = getattr(self.mod, "console_preview_announcement", None)
+        self.mod.console_preview_announcement = (
+            lambda _config, payload: calls.append(payload)
+            or {"ok": True, "preview": True, "spoken_text": payload["text"]}
+        )
+        try:
+            response = self._request_from_handler(
+                config,
+                "POST",
+                "/api/console/announcements/preview",
+                body=json.dumps({"text": "hello"}).encode("utf-8"),
+                headers={"Content-Type": "application/json"},
+            )
+        finally:
+            if original_preview is None:
+                delattr(self.mod, "console_preview_announcement")
+            else:
+                self.mod.console_preview_announcement = original_preview
+
+        payload = json.loads(response["body"].decode("utf-8"))
+        self.assertEqual(response["status"], 200)
+        self.assertEqual(calls, [{"text": "hello"}])
+        self.assertTrue(payload["preview"])
 
     def test_handler_proxy_uses_lowercase_content_type_header(self):
         config = self.mod.ConsoleConfig(face_api_base="http://face.local:5000")
