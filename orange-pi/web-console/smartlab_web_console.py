@@ -3,6 +3,7 @@
 
 import argparse
 import json
+import os
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -13,16 +14,16 @@ DEFAULT_ANNOUNCEMENTS_PATH = Path("/etc/smartlab/announcements.json")
 
 @dataclass
 class ConsoleConfig:
-    host: str = "0.0.0.0"
-    port: int = 8080
-    face_api_base: str = "http://127.0.0.1:5000"
-    ha_base: str = "http://127.0.0.1:8123"
+    host: str = os.environ.get("SMARTLAB_CONSOLE_HOST", "0.0.0.0")
+    port: int = int(os.environ.get("SMARTLAB_CONSOLE_PORT", "8080"))
+    face_api_base: str = os.environ.get("SMARTLAB_FACE_API", "http://127.0.0.1:5000").rstrip("/")
+    ha_base: str = os.environ.get("SMARTLAB_HA_BASE", "http://127.0.0.1:8123").rstrip("/")
     static_dir: Path = DEFAULT_STATIC_DIR
     announcements_path: Path = DEFAULT_ANNOUNCEMENTS_PATH
 
 
 def json_response(payload, status=200, headers=None):
-    body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+    body = json.dumps(payload, ensure_ascii=False, sort_keys=True).encode("utf-8")
     response_headers = {
         "Content-Type": "application/json; charset=utf-8",
         "Content-Length": str(len(body)),
@@ -32,7 +33,7 @@ def json_response(payload, status=200, headers=None):
 
 
 def error_response(message, code="error", status=400):
-    return json_response({"ok": False, "error": message, "code": code}, status=status)
+    return json_response({"ok": False, "error": str(message), "code": str(code)}, status=status)
 
 
 def build_parser():
