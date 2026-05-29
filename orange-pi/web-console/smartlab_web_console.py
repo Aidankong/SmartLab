@@ -684,6 +684,9 @@ def make_handler(config):
                     )
                     return
                 if path == "/api/console/announcements/preview":
+                    if not _is_authorized_for_maintenance(config, self.headers, self.client_address):
+                        self.send_api_error("forbidden", code="forbidden", status=403)
+                        return
                     self.send_json_payload(console_preview_announcement(config, payload))
                     return
                 if path == "/api/console/announcements":
