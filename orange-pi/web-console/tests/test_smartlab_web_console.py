@@ -320,3 +320,28 @@ class SmartLabWebConsoleScaffoldTests(unittest.TestCase):
         )
 
         self.assertNotIn("abc", health["homeassistant"]["url"])
+
+    def test_build_diagnostics_is_not_ok_when_diagnostic_command_fails(self):
+        config = self.mod.ConsoleConfig()
+
+        def fake_fetch(url, **kwargs):
+            if url.endswith(":5000/api/health"):
+                return {"status": "ok"}
+            return {"message": "API running."}
+
+        def fake_command(parts, **kwargs):
+            if parts == ["df", "-h"]:
+                return {
+                    "ok": False,
+                    "code": "command_failed",
+                    "stdout": "",
+                    "stderr": "disk unavailable",
+                }
+            return {"ok": True, "stdout": "", "stderr": ""}
+
+        diagnostics = self.mod.build_diagnostics(
+            config, fetcher=fake_fetch, command_runner=fake_command
+        )
+
+        self.assertFalse(diagnostics["ok"])
+        self.assertFalse(diagnostics["commands"]["disk"]["ok"])

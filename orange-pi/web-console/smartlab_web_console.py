@@ -282,15 +282,16 @@ def build_diagnostics(config, fetcher=fetch_json, command_runner=run_command):
         "memory": ["free", "-h"],
         "face_service": ["systemctl", "status", "smartlab-face", "--no-pager"],
     }
+    health = build_health(config, fetcher=fetcher, command_runner=command_runner)
+    commands = {
+        name: _call_command(command_runner, parts, timeout=10)
+        for name, parts in command_specs.items()
+    }
     return {
-        "ok": True,
-        "health": build_health(
-            config, fetcher=fetcher, command_runner=command_runner
-        ),
-        "commands": {
-            name: _call_command(command_runner, parts, timeout=10)
-            for name, parts in command_specs.items()
-        },
+        "ok": health.get("ok") is True
+        and all(result.get("ok") is True for result in commands.values()),
+        "health": health,
+        "commands": commands,
     }
 
 
