@@ -46,6 +46,11 @@ class SmartLabFaceClientTests(unittest.TestCase):
     def setUp(self):
         self.mod = load_module()
 
+    def test_default_http_client_points_to_orange_pi_hub(self):
+        client = self.mod.FaceHttpClient("")
+
+        self.assertEqual(client.base_url, "http://192.168.10.55:5000")
+
     def test_http_client_lists_events_with_status_and_limit(self):
         captured = {}
 

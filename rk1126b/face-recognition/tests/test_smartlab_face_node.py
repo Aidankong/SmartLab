@@ -55,6 +55,41 @@ class FakeRecognizer:
         return np.array([1.0, 0.0], dtype=np.float32)
 
 
+class FakeCapture:
+    def __init__(self, device, api):
+        self.device = device
+        self.api = api
+        self.props = []
+
+    def isOpened(self):
+        return True
+
+    def set(self, prop, value):
+        self.props.append((prop, value))
+
+    def read(self):
+        return True, np.zeros((10, 10, 3), dtype=np.uint8)
+
+    def release(self):
+        pass
+
+
+class FakeCv2ForCamera:
+    CAP_V4L2 = 200
+    CAP_GSTREAMER = 1800
+    CAP_PROP_FRAME_WIDTH = 3
+    CAP_PROP_FRAME_HEIGHT = 4
+    CAP_PROP_FPS = 5
+
+    def __init__(self):
+        self.calls = []
+
+    def VideoCapture(self, device, api):
+        capture = FakeCapture(device, api)
+        self.calls.append(capture)
+        return capture
+
+
 class FaceHttpServer:
     def __init__(self, node, store, data_dir):
         handler = node.make_handler(FakeCamera(), FakeDetector(), FakeRecognizer(), store, data_dir)
@@ -298,6 +333,39 @@ class SmartLabFaceNodeTests(unittest.TestCase):
             self.assertEqual(node.find_model_path(root / "models", str(env_path), "face.onnx"), env_path)
             self.assertEqual(node.find_model_path(root / "models", "", "face.onnx"), model_path)
             self.assertIsNone(node.find_model_path(root / "models", "", "missing.onnx"))
+
+    def test_camera_reader_uses_gstreamer_for_prefixed_pipeline(self):
+        node = load_module()
+        fake_cv2 = FakeCv2ForCamera()
+        original_cv2 = node.cv2
+        node.cv2 = fake_cv2
+        try:
+            reader = node.CameraReader("gst:v4l2src device=/dev/video-camera0 ! appsink", width=640, height=480, fps=15)
+            reader.open()
+        finally:
+            node.cv2 = original_cv2
+
+        self.assertEqual(fake_cv2.calls[0].device, "v4l2src device=/dev/video-camera0 ! appsink")
+        self.assertEqual(fake_cv2.calls[0].api, fake_cv2.CAP_GSTREAMER)
+        self.assertEqual(fake_cv2.calls[0].props, [])
+
+    def test_camera_reader_keeps_v4l2_for_device_paths(self):
+        node = load_module()
+        fake_cv2 = FakeCv2ForCamera()
+        original_cv2 = node.cv2
+        node.cv2 = fake_cv2
+        try:
+            reader = node.CameraReader("/dev/video0", width=640, height=480, fps=15)
+            reader.open()
+        finally:
+            node.cv2 = original_cv2
+
+        self.assertEqual(fake_cv2.calls[0].device, "/dev/video0")
+        self.assertEqual(fake_cv2.calls[0].api, fake_cv2.CAP_V4L2)
+        self.assertEqual(
+            fake_cv2.calls[0].props,
+            [(fake_cv2.CAP_PROP_FRAME_WIDTH, 640), (fake_cv2.CAP_PROP_FRAME_HEIGHT, 480), (fake_cv2.CAP_PROP_FPS, 15)],
+        )
 
     def test_face_event_store_lists_and_updates_annotation_status(self):
         node = load_module()

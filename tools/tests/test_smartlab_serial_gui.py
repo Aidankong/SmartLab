@@ -42,6 +42,9 @@ class SerialGuiTests(unittest.TestCase):
             ],
         )
 
+    def test_default_face_api_points_to_orange_pi_hub(self):
+        self.assertEqual(self.mod.DEFAULT_FACE_API_URL, "http://192.168.10.55:5000")
+
     def test_build_audio_set_parts_includes_capture_zero(self):
         parts = self.mod.build_audio_set_parts("130%", "", 0)
 

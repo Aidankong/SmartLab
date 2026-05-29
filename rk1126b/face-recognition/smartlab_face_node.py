@@ -553,13 +553,20 @@ class CameraReader:
         if self._cap is not None and self._cap.isOpened():
             return self._cap
 
-        api = cv2.CAP_V4L2 if hasattr(cv2, "CAP_V4L2") else 0
-        self._cap = cv2.VideoCapture(self.device, api)
-        if self.width:
+        device = self.device
+        use_gstreamer = isinstance(device, str) and device.startswith("gst:")
+        if use_gstreamer:
+            device = device[4:]
+            api = cv2.CAP_GSTREAMER if hasattr(cv2, "CAP_GSTREAMER") else 0
+        else:
+            api = cv2.CAP_V4L2 if hasattr(cv2, "CAP_V4L2") else 0
+
+        self._cap = cv2.VideoCapture(device, api)
+        if self.width and not use_gstreamer:
             self._cap.set(cv2.CAP_PROP_FRAME_WIDTH, self.width)
-        if self.height:
+        if self.height and not use_gstreamer:
             self._cap.set(cv2.CAP_PROP_FRAME_HEIGHT, self.height)
-        if self.fps:
+        if self.fps and not use_gstreamer:
             self._cap.set(cv2.CAP_PROP_FPS, self.fps)
         return self._cap
 

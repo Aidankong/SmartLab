@@ -22,6 +22,9 @@ except ImportError:  # Pillow is optional; annotation still works without previe
     ImageTk = None
 
 
+DEFAULT_FACE_API_URL = "http://192.168.10.55:5000"
+
+
 def build_wifi_set_parts(ssid, password, ip="", gateway="", dns=""):
     parts = ["wifi", "set", "--ssid", ssid.strip(), "--password", password]
     if ip.strip():
@@ -232,7 +235,7 @@ class SmartLabSerialGUI:
         self.known_announcement_var = tk.StringVar(value="欢迎回来")
         self.unknown_announcement_enabled_var = tk.BooleanVar(value=True)
         self.unknown_announcement_var = tk.StringVar(value="注意，检测到陌生人进入实验室")
-        self.face_api_var = tk.StringVar(value="http://192.168.10.50:5000")
+        self.face_api_var = tk.StringVar(value=DEFAULT_FACE_API_URL)
         self.face_filter_var = tk.StringVar(value="unknown")
         self.face_channel_var = tk.StringVar(value="离线")
         self.face_person_var = tk.StringVar(value="")
@@ -362,7 +365,7 @@ class SmartLabSerialGUI:
 
         toolbar = ttk.Frame(frame)
         toolbar.pack(fill=tk.X)
-        ttk.Label(toolbar, text="1126B HTTP").pack(side=tk.LEFT, padx=(0, 6))
+        ttk.Label(toolbar, text="Face HTTP").pack(side=tk.LEFT, padx=(0, 6))
         ttk.Entry(toolbar, textvariable=self.face_api_var, width=34).pack(side=tk.LEFT, padx=6)
         ttk.Label(toolbar, text="筛选").pack(side=tk.LEFT, padx=(16, 6))
         ttk.Combobox(
