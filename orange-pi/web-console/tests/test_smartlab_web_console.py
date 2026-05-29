@@ -783,6 +783,30 @@ class SmartLabWebConsoleScaffoldTests(unittest.TestCase):
         self.assertEqual(payload["code"], "forbidden")
         self.assertEqual(calls, [])
 
+    def test_handler_rejects_non_loopback_announcement_preview_malformed_body_without_token(self):
+        calls = []
+        config = self.mod.ConsoleConfig(admin_token="")
+        original_preview = self.mod.console_preview_announcement
+        self.mod.console_preview_announcement = (
+            lambda _config, payload: calls.append(payload) or {"ok": True}
+        )
+        try:
+            response = self._request_from_handler(
+                config,
+                "POST",
+                "/api/console/announcements/preview",
+                body=b"{",
+                headers={"Content-Type": "application/json"},
+                client_address=("192.0.2.10", 43000),
+            )
+        finally:
+            self.mod.console_preview_announcement = original_preview
+
+        payload = json.loads(response["body"].decode("utf-8"))
+        self.assertEqual(response["status"], 403)
+        self.assertEqual(payload["code"], "forbidden")
+        self.assertEqual(calls, [])
+
     def test_handler_allows_non_loopback_announcement_preview_with_token(self):
         calls = []
         config = self.mod.ConsoleConfig(admin_token="secret-token")

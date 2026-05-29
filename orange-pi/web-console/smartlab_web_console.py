@@ -672,6 +672,13 @@ def make_handler(config):
                     status = 200 if result.get("ok") else 400
                     self.send_json_payload(result, status=status)
                     return
+                if path == "/api/console/announcements/preview":
+                    if not _is_authorized_for_maintenance(config, self.headers, self.client_address):
+                        self.send_api_error("forbidden", code="forbidden", status=403)
+                        return
+                    payload = _json_payload_from_request(self)
+                    self.send_json_payload(console_preview_announcement(config, payload))
+                    return
                 payload = _json_payload_from_request(self)
                 if path == "/api/console/faces/annotations/preview":
                     self.send_json_payload(
@@ -682,12 +689,6 @@ def make_handler(config):
                     self.send_json_payload(
                         console_apply_annotations(config, _items_from_payload(payload))
                     )
-                    return
-                if path == "/api/console/announcements/preview":
-                    if not _is_authorized_for_maintenance(config, self.headers, self.client_address):
-                        self.send_api_error("forbidden", code="forbidden", status=403)
-                        return
-                    self.send_json_payload(console_preview_announcement(config, payload))
                     return
                 if path == "/api/console/announcements":
                     self.send_json_payload(console_save_announcements(config, payload))
