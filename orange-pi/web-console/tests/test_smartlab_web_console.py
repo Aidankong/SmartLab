@@ -159,6 +159,234 @@ class SmartLabWebConsoleScaffoldTests(unittest.TestCase):
         self.assertIn('qs("#refreshHealth")', js)
         self.assertIn('qs("#refreshDiagnostics")', js)
 
+    def test_faces_workbench_markup_exists(self):
+        static_dir = MODULE_PATH.parents[0] / "static"
+        html = (static_dir / "index.html").read_text(encoding="utf-8")
+
+        self.assertIn('id="faceFilters"', html)
+        for status, label in (
+            ("unknown", "未知"),
+            ("known", "已知"),
+            ("ignored", "忽略"),
+            ("deleted", "删除"),
+            ("all", "全部"),
+        ):
+            self.assertIn(f'data-status="{status}"', html)
+            self.assertIn(f">{label}</button>", html)
+        self.assertIn('id="refreshFaces" class="button primary"', html)
+        self.assertIn(">刷新人脸</button>", html)
+        self.assertIn('class="face-workbench"', html)
+        self.assertIn('id="faceEvents"', html)
+        self.assertIn('id="facePreview" class="face-preview empty-state"', html)
+        self.assertIn(">请选择事件</div>", html)
+        self.assertIn('id="existingPerson"', html)
+        self.assertIn('id="newPerson"', html)
+        for action, label in (
+            ("assign_existing", "归入已有"),
+            ("create_person", "新建人员"),
+            ("keep_unknown", "保持未知"),
+            ("mark_false_positive", "标为误检"),
+            ("delete_event", "软删除"),
+        ):
+            self.assertIn(f'data-action="{action}"', html)
+            self.assertIn(f">{label}</button>", html)
+        self.assertIn('id="annotationQueue"', html)
+        self.assertIn('id="applyQueue"', html)
+        self.assertIn(">同步标注</button>", html)
+        self.assertIn('id="clearQueue"', html)
+        self.assertIn(">清空队列</button>", html)
+
+    def test_faces_workbench_css_and_js_contract_exists(self):
+        static_dir = MODULE_PATH.parents[0] / "static"
+        css = (static_dir / "styles.css").read_text(encoding="utf-8")
+        js = (static_dir / "app.js").read_text(encoding="utf-8")
+
+        for selector in (
+            ".face-workbench",
+            ".segmented",
+            ".event-row",
+            ".event-row.active",
+            ".event-thumb",
+            ".face-preview img",
+            ".action-grid",
+            ".button.danger",
+        ):
+            self.assertIn(selector, css)
+        self.assertIn("@media (max-width: 980px)", css)
+        self.assertIn("grid-template-columns: repeat(3, minmax(0, 1fr))", css)
+
+        for function_name in (
+            "selectedEvent",
+            "renderPeople",
+            "renderEvents",
+            "selectFaceEvent",
+            "queueAnnotation",
+            "renderQueue",
+            "refreshFaces",
+            "applyQueue",
+        ):
+            self.assertIn(f"function {function_name}(", js)
+        self.assertIn("Promise.all", js)
+        self.assertIn('`/api/console/faces/events?status=${status}&limit=50`', js)
+        self.assertIn('apiJson("/api/console/faces/people"', js)
+        self.assertIn("encodeURIComponent", js)
+        self.assertIn("/api/console/faces/annotations/apply", js)
+        self.assertIn("escapeHtml", js)
+        self.assertIn('qs("#refreshFaces")', js)
+        self.assertIn('qs("#faceFilters")', js)
+        self.assertIn('qsa("[data-action]")', js)
+        self.assertIn('qs("#applyQueue")', js)
+        self.assertIn('qs("#clearQueue")', js)
+
+    def test_console_js_faces_queue_partial_failures_and_escapes_values(self):
+        app_js = MODULE_PATH.parents[0] / "static" / "app.js"
+        script = f"""
+const fs = require("fs");
+const vm = require("vm");
+
+class Element {{
+  constructor(selector) {{
+    this.selector = selector;
+    this.textContent = "";
+    this.innerHTML = "";
+    this.className = "";
+    this.value = "";
+    this.hidden = false;
+    this.dataset = {{}};
+    this.tabIndex = 0;
+    this.children = [];
+    this.classList = {{ toggle() {{}}, remove() {{}}, add() {{}} }};
+  }}
+  addEventListener() {{}}
+  setAttribute(name, value) {{ this[name] = value; }}
+  focus() {{}}
+}}
+
+const elements = new Map();
+function element(selector) {{
+  if (!elements.has(selector)) {{
+    elements.set(selector, new Element(selector));
+  }}
+  return elements.get(selector);
+}}
+
+const filterButton = new Element("filter");
+filterButton.dataset.status = "unknown";
+filterButton.classList = {{
+  contains: () => true,
+  toggle() {{}},
+  remove() {{}},
+  add() {{}}
+}};
+
+const actionButtons = ["assign_existing", "create_person", "keep_unknown", "mark_false_positive", "delete_event"].map((action) => {{
+  const button = new Element(action);
+  button.dataset.action = action;
+  return button;
+}});
+
+const fetchCalls = [];
+const context = {{
+  console,
+  Date,
+  JSON,
+  encodeURIComponent,
+  fetch: async (path, options = {{}}) => {{
+    fetchCalls.push([path, options.body || null]);
+    if (path === "/api/console/faces/events?status=unknown&limit=50") {{
+      return {{
+        ok: true,
+        status: 200,
+        text: async () => JSON.stringify({{
+          ok: true,
+          events: [
+            {{
+              event_id: "evt 1/<x>",
+              status: "unknown",
+              person: "<script>bad</script>",
+              timestamp: "2026-05-29T10:00:00Z",
+              confidence: 0.92
+            }}
+          ]
+        }})
+      }};
+    }}
+    if (path === "/api/console/faces/people") {{
+      return {{
+        ok: true,
+        status: 200,
+        text: async () => JSON.stringify({{
+          ok: true,
+          people: [
+            {{ id: "p1", name: "Alice <Admin>" }}
+          ]
+        }})
+      }};
+    }}
+    if (path === "/api/console/faces/annotations/apply") {{
+      return {{
+        ok: true,
+        status: 200,
+        text: async () => JSON.stringify({{
+          ok: false,
+          results: [
+            {{ event_id: "evt 1/<x>", action: "keep_unknown", status: "applied" }},
+            {{ event_id: "missing", action: "delete_event", status: "failed", error: "not found" }}
+          ]
+        }})
+      }};
+    }}
+    throw new Error(`unexpected path ${{path}}`);
+  }},
+  document: {{
+    querySelector: element,
+    querySelectorAll: (selector) => {{
+      if (selector === "#faceFilters [data-status]") return [filterButton];
+      if (selector === "[data-action]") return actionButtons;
+      return [];
+    }},
+    addEventListener: () => {{}}
+  }}
+}};
+
+vm.createContext(context);
+vm.runInContext(fs.readFileSync({json.dumps(str(app_js))}, "utf8"), context);
+
+(async () => {{
+  await context.refreshFaces();
+  context.selectFaceEvent("evt 1/<x>");
+  context.queueAnnotation("keep_unknown");
+  vm.runInContext('state.queue.push({{ event_id: "missing", action: "delete_event" }})', context);
+  await context.applyQueue();
+  process.stdout.write(JSON.stringify({{
+    calls: fetchCalls,
+    eventsHtml: element("#faceEvents").innerHTML,
+    peopleHtml: element("#existingPerson").innerHTML,
+    previewHtml: element("#facePreview").innerHTML,
+    queue: vm.runInContext("state.queue", context)
+  }}));
+}})().catch((error) => {{
+  console.error(error && error.stack ? error.stack : error);
+  process.exit(1);
+}});
+"""
+        result = subprocess.run(
+            ["node", "-e", script],
+            check=True,
+            capture_output=True,
+            encoding="utf-8",
+            text=True,
+        )
+        payload = json.loads(result.stdout)
+
+        self.assertIn(["/api/console/faces/events?status=unknown&limit=50", None], payload["calls"])
+        self.assertIn(["/api/console/faces/people", None], payload["calls"])
+        self.assertIn("&lt;script&gt;bad&lt;/script&gt;", payload["eventsHtml"])
+        self.assertIn("Alice &lt;Admin&gt;", payload["peopleHtml"])
+        self.assertIn("/api/console/faces/events/evt%201%2F%3Cx%3E/thumb", payload["eventsHtml"])
+        self.assertIn("/api/console/faces/events/evt%201%2F%3Cx%3E/image", payload["previewHtml"])
+        self.assertEqual(payload["queue"], [{"event_id": "missing", "action": "delete_event"}])
+
     def test_console_js_renders_degraded_payloads_and_escapes_values(self):
         app_js = MODULE_PATH.parents[0] / "static" / "app.js"
         script = f"""

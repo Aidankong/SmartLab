@@ -4,10 +4,12 @@ const state = {
   events: [],
   people: [],
   queue: [],
+  selectedEventId: null,
 };
 
 const qs = (selector, root = document) => root.querySelector(selector);
-const qsa = (selector, root = document) => Array.from(root.querySelectorAll(selector));
+const qsa = (selector, root = document) =>
+  root && root.querySelectorAll ? Array.from(root.querySelectorAll(selector)) : [];
 
 async function apiJson(path, options = {}, allowNotOk = false) {
   const headers = {
@@ -89,6 +91,29 @@ function badge(status) {
   const badgeClass =
     status === "ok" ? "badge-ok" : status === "down" ? "badge-danger" : "badge-warning";
   return `<span class="badge ${badgeClass}">${escapeHtml(statusText(status))}</span>`;
+}
+
+function faceStatusText(status) {
+  const labels = {
+    unknown: "未知",
+    known: "已知",
+    ignored: "忽略",
+    deleted: "删除",
+    all: "全部",
+  };
+  return labels[status] || status || "未知";
+}
+
+function faceStatusBadge(status) {
+  const badgeClass =
+    status === "known"
+      ? "badge-ok"
+      : status === "deleted"
+        ? "badge-danger"
+        : status === "ignored"
+          ? "badge-muted"
+          : "badge-warning";
+  return `<span class="badge ${badgeClass}">${escapeHtml(faceStatusText(status))}</span>`;
 }
 
 function setActiveTab(tab) {
@@ -236,10 +261,261 @@ async function refreshDiagnostics() {
   }
 }
 
+function selectedEvent() {
+  return state.events.find((event) => String(event.event_id) === String(state.selectedEventId)) || null;
+}
+
+function renderPeople() {
+  const select = qs("#existingPerson");
+  if (!select) {
+    return;
+  }
+  const people = Array.isArray(state.people) ? state.people : [];
+  select.innerHTML = [
+    '<option value="">请选择人员</option>',
+    ...people.map((person) => {
+      const value = person.id ?? person.person_id ?? person.name ?? "";
+      const label = person.name ?? person.display_name ?? value;
+      return `<option value="${escapeHtml(value)}">${escapeHtml(label)}</option>`;
+    }),
+  ].join("");
+}
+
+function eventConfidence(event) {
+  const confidence = event.confidence ?? event.score ?? event.similarity;
+  if (confidence === undefined || confidence === null || confidence === "") {
+    return "置信度未知";
+  }
+  const numberValue = Number(confidence);
+  if (Number.isFinite(numberValue)) {
+    return `置信度 ${(numberValue * 100).toFixed(1)}%`;
+  }
+  return `置信度 ${confidence}`;
+}
+
+function renderEvents() {
+  const container = qs("#faceEvents");
+  if (!container) {
+    return;
+  }
+  const events = Array.isArray(state.events) ? state.events : [];
+  if (!events.length) {
+    container.className = "empty-state";
+    container.textContent = "暂无事件数据";
+    state.selectedEventId = null;
+    selectFaceEvent(null);
+    return;
+  }
+
+  container.className = "event-list";
+  container.innerHTML = events
+    .map((event) => {
+      const eventId = String(event.event_id ?? "");
+      const encodedEventId = encodeURIComponent(eventId);
+      const person = event.person ?? event.person_name ?? event.subject ?? "未归档";
+      const timestamp = event.timestamp ?? event.created_at ?? event.time ?? "时间未知";
+      const activeClass = String(state.selectedEventId) === eventId ? " active" : "";
+      return `
+        <button type="button" class="event-row${activeClass}" data-event-id="${escapeHtml(eventId)}">
+          <img class="event-thumb" src="/api/console/faces/events/${encodedEventId}/thumb" alt="" onerror="this.hidden=true">
+          <span class="event-main">
+            <span class="event-title">${escapeHtml(person)}</span>
+            <span class="event-meta">${escapeHtml(timestamp)} · ${escapeHtml(eventConfidence(event))}</span>
+          </span>
+          ${faceStatusBadge(event.status)}
+        </button>
+      `;
+    })
+    .join("");
+
+  qsa(".event-row", container).forEach((row) => {
+    row.addEventListener("click", () => selectFaceEvent(row.dataset.eventId));
+  });
+}
+
+function selectFaceEvent(eventId) {
+  state.selectedEventId = eventId;
+  const preview = qs("#facePreview");
+  if (!preview) {
+    return;
+  }
+  const event = selectedEvent();
+  qsa(".event-row", qs("#faceEvents")).forEach((row) => {
+    row.classList.toggle("active", String(row.dataset.eventId) === String(eventId));
+  });
+
+  if (!event) {
+    preview.className = "face-preview empty-state";
+    preview.textContent = "请选择事件";
+    return;
+  }
+
+  const eventIdText = String(event.event_id ?? "");
+  const encodedEventId = encodeURIComponent(eventIdText);
+  const timestamp = event.timestamp ?? event.created_at ?? event.time ?? "时间未知";
+  const person = event.person ?? event.person_name ?? event.subject ?? "未归档";
+  preview.className = "face-preview";
+  preview.innerHTML = `
+    <img src="/api/console/faces/events/${encodedEventId}/image" alt="人脸事件预览" onerror="this.replaceWith('图片加载失败')">
+    <div class="preview-meta">
+      <div>事件：${escapeHtml(eventIdText)}</div>
+      <div>状态：${escapeHtml(faceStatusText(event.status))}</div>
+      <div>人员：${escapeHtml(person)}</div>
+      <div>时间：${escapeHtml(timestamp)}</div>
+      <div>${escapeHtml(eventConfidence(event))}</div>
+    </div>
+  `;
+}
+
+function queueAnnotation(action) {
+  const event = selectedEvent();
+  if (!event) {
+    renderQueue("请先选择事件");
+    return;
+  }
+
+  let person = "";
+  if (action === "assign_existing") {
+    person = qs("#existingPerson")?.value.trim() || "";
+    if (!person) {
+      renderQueue("请选择已有人员");
+      return;
+    }
+  } else if (action === "create_person") {
+    person = qs("#newPerson")?.value.trim() || "";
+    if (!person) {
+      renderQueue("请输入新人员名称");
+      return;
+    }
+  }
+
+  const item = {
+    event_id: event.event_id,
+    action,
+  };
+  if (person) {
+    item.person = person;
+  }
+  state.queue.push(item);
+  renderQueue();
+}
+
+function renderQueue(message = "") {
+  const container = qs("#annotationQueue");
+  if (!container) {
+    return;
+  }
+  if (!state.queue.length) {
+    container.className = "empty-state";
+    container.textContent = message || "队列为空";
+    return;
+  }
+  container.className = "queue-list";
+  container.innerHTML = state.queue
+    .map((item, index) => {
+      const person = item.person ? ` · ${item.person}` : "";
+      return `
+        <div class="queue-item">
+          ${index + 1}. ${escapeHtml(item.event_id)} · ${escapeHtml(item.action)}${escapeHtml(person)}
+        </div>
+      `;
+    })
+    .join("");
+}
+
+function activeFaceStatus() {
+  const activeButton =
+    qsa("#faceFilters [data-status]").find((button) => button.classList.contains("active")) ||
+    qs("#faceFilters [data-status]");
+  return activeButton?.dataset.status || "unknown";
+}
+
+async function refreshFaces() {
+  const status = activeFaceStatus();
+  const eventsPath = `/api/console/faces/events?status=${status}&limit=50`;
+  try {
+    const [eventsPayload, peoplePayload] = await Promise.all([
+      apiJson(eventsPath, {}, true),
+      apiJson("/api/console/faces/people", {}, true),
+    ]);
+    state.events = eventsPayload.events || eventsPayload.items || [];
+    state.people = peoplePayload.people || peoplePayload.items || [];
+    if (!selectedEvent()) {
+      state.selectedEventId = null;
+    }
+    renderPeople();
+    renderEvents();
+    renderQueue();
+  } catch (error) {
+    state.events = [];
+    renderEvents();
+    renderQueue(`人脸事件加载失败：${error.message}`);
+  }
+}
+
+function annotationSucceeded(result) {
+  return result && (result.ok === true || ["applied", "success", "ok"].includes(result.status));
+}
+
+async function applyQueue() {
+  if (!state.queue.length) {
+    renderQueue("队列为空");
+    return;
+  }
+  const items = state.queue.slice();
+  try {
+    const payload = await apiJson(
+      "/api/console/faces/annotations/apply",
+      {
+        method: "POST",
+        body: JSON.stringify({ items: state.queue }),
+      },
+      true
+    );
+    const results = Array.isArray(payload.results) ? payload.results : [];
+    if (payload.ok === true && !results.length) {
+      state.queue = [];
+    } else if (results.length) {
+      state.queue = items.filter((item) => {
+        const result = results.find(
+          (candidate) =>
+            String(candidate.event_id) === String(item.event_id) &&
+            (!candidate.action || candidate.action === item.action)
+        );
+        return !annotationSucceeded(result);
+      });
+    }
+    renderQueue();
+    await refreshFaces();
+  } catch (error) {
+    state.queue = items;
+    renderQueue(`同步失败：${error.message}`);
+  }
+}
+
 document.addEventListener("DOMContentLoaded", () => {
   initTabs();
   setActiveTab(state.activeTab);
   qs("#refreshHealth")?.addEventListener("click", refreshHealth);
   qs("#refreshDiagnostics")?.addEventListener("click", refreshDiagnostics);
+  qs("#refreshFaces")?.addEventListener("click", refreshFaces);
+  qs("#faceFilters")?.addEventListener("click", (event) => {
+    const button = event.target.closest("[data-status]");
+    if (!button) {
+      return;
+    }
+    qsa("#faceFilters [data-status]").forEach((item) => {
+      item.classList.toggle("active", item === button);
+    });
+    refreshFaces();
+  });
+  qsa("[data-action]").forEach((button) => {
+    button.addEventListener("click", () => queueAnnotation(button.dataset.action));
+  });
+  qs("#applyQueue")?.addEventListener("click", applyQueue);
+  qs("#clearQueue")?.addEventListener("click", () => {
+    state.queue = [];
+    renderQueue();
+  });
   refreshHealth();
 });

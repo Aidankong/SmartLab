@@ -53,25 +53,54 @@
 
     <section id="faces" class="page" role="tabpanel" aria-labelledby="facesTab" hidden>
       <div class="section-heading">
-        <h2 id="facesTitle">人脸事件</h2>
-        <span class="badge badge-muted">待加载</span>
+        <h2 id="facesTitle">人脸工作台</h2>
+        <span class="badge badge-muted">人工复核</span>
       </div>
-      <div class="panel">
-        <table class="data-table">
-          <thead>
-            <tr>
-              <th>时间</th>
-              <th>状态</th>
-              <th>人员</th>
-              <th>操作</th>
-            </tr>
-          </thead>
-          <tbody id="faceEventRows">
-            <tr>
-              <td colspan="4" class="empty-state">暂无事件数据</td>
-            </tr>
-          </tbody>
-        </table>
+      <div class="toolbar faces-toolbar">
+        <div id="faceFilters" class="segmented" role="group" aria-label="人脸事件筛选">
+          <button type="button" class="active" data-status="unknown">未知</button>
+          <button type="button" data-status="known">已知</button>
+          <button type="button" data-status="ignored">忽略</button>
+          <button type="button" data-status="deleted">删除</button>
+          <button type="button" data-status="all">全部</button>
+        </div>
+        <button id="refreshFaces" class="button primary" type="button">刷新人脸</button>
+      </div>
+      <div class="face-workbench">
+        <article class="panel">
+          <h2>事件</h2>
+          <div id="faceEvents" class="empty-state">暂无事件数据</div>
+        </article>
+        <article class="panel">
+          <h2>预览</h2>
+          <div id="facePreview" class="face-preview empty-state">请选择事件</div>
+        </article>
+        <article class="panel">
+          <h2>标注</h2>
+          <label class="field-label" for="existingPerson">归入已有人员</label>
+          <select id="existingPerson">
+            <option value="">请选择人员</option>
+          </select>
+          <label class="field-label" for="newPerson">新建人员</label>
+          <input id="newPerson" type="text" autocomplete="off" placeholder="输入人员名称">
+          <div class="action-grid">
+            <button type="button" class="button" data-action="assign_existing">归入已有</button>
+            <button type="button" class="button" data-action="create_person">新建人员</button>
+            <button type="button" class="button" data-action="keep_unknown">保持未知</button>
+            <button type="button" class="button" data-action="mark_false_positive">标为误检</button>
+            <button type="button" class="button danger" data-action="delete_event">软删除</button>
+          </div>
+        </article>
+      </div>
+      <div class="panel queue-panel">
+        <div class="section-heading">
+          <h2>待提交队列</h2>
+          <div class="button-row">
+            <button id="applyQueue" class="button primary" type="button">同步标注</button>
+            <button id="clearQueue" class="button" type="button">清空队列</button>
+          </div>
+        </div>
+        <div id="annotationQueue" class="empty-state">队列为空</div>
       </div>
     </section>
 
