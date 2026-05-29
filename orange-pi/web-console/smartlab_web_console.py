@@ -7,6 +7,7 @@ import os
 import re
 import subprocess
 import urllib.error
+import urllib.parse
 import urllib.request
 from dataclasses import dataclass
 from pathlib import Path
@@ -120,6 +121,57 @@ def fetch_bytes(url, timeout=5, urlopen=urllib.request.urlopen):
     request = urllib.request.Request(url)
     with urlopen(request, timeout=timeout) as response:
         return response.read(), dict(response.headers)
+
+
+def _face_url(config, path, query=None):
+    url = f"{config.face_api_base}{path}"
+    if query:
+        url = f"{url}?{urllib.parse.urlencode(query)}"
+    return url
+
+
+def console_list_face_events(config, status="all", limit=50, fetcher=fetch_json):
+    allowed_statuses = {
+        "unknown",
+        "known",
+        "ignored",
+        "deleted",
+        "all",
+        "false_positive",
+    }
+    if status not in allowed_statuses:
+        status = "all"
+    try:
+        limit = int(limit)
+    except (TypeError, ValueError):
+        limit = 50
+    limit = max(1, min(200, limit))
+    return fetcher(
+        _face_url(config, "/api/faces/events", {"status": status, "limit": limit}),
+        timeout=6,
+    )
+
+
+def console_list_people(config, fetcher=fetch_json):
+    return fetcher(_face_url(config, "/api/faces/people"), timeout=6)
+
+
+def console_preview_annotations(config, items, fetcher=fetch_json):
+    return fetcher(
+        _face_url(config, "/api/faces/annotations/preview"),
+        method="POST",
+        payload={"items": list(items)},
+        timeout=10,
+    )
+
+
+def console_apply_annotations(config, items, fetcher=fetch_json):
+    return fetcher(
+        _face_url(config, "/api/faces/annotations/apply"),
+        method="POST",
+        payload={"items": list(items)},
+        timeout=20,
+    )
 
 
 def run_command(parts, timeout=10, runner=subprocess.run):

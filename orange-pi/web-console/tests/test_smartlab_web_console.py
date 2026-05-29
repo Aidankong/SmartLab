@@ -345,3 +345,49 @@ class SmartLabWebConsoleScaffoldTests(unittest.TestCase):
 
         self.assertFalse(diagnostics["ok"])
         self.assertFalse(diagnostics["commands"]["disk"]["ok"])
+
+    def test_face_proxy_builds_expected_event_url(self):
+        urls = []
+        config = self.mod.ConsoleConfig(face_api_base="http://face.local:5000")
+
+        def fake_fetch(url, **kwargs):
+            urls.append(url)
+            return {"ok": True, "events": [{"event_id": "evt1"}]}
+
+        result = self.mod.console_list_face_events(
+            config, status="unknown", limit=20, fetcher=fake_fetch
+        )
+
+        self.assertEqual(result["events"][0]["event_id"], "evt1")
+        self.assertEqual(
+            urls,
+            ["http://face.local:5000/api/faces/events?status=unknown&limit=20"],
+        )
+
+    def test_face_proxy_apply_annotations_returns_partial_failure_payload(self):
+        calls = []
+        config = self.mod.ConsoleConfig(face_api_base="http://face.local:5000")
+
+        def fake_fetch(url, method="GET", payload=None, **kwargs):
+            calls.append((url, method, payload))
+            return {
+                "ok": False,
+                "results": [
+                    {"event_id": "evt1", "status": "applied"},
+                    {
+                        "event_id": "evt2",
+                        "status": "failed",
+                        "error": "event not found",
+                    },
+                ],
+            }
+
+        result = self.mod.console_apply_annotations(
+            config,
+            [{"event_id": "evt1", "action": "keep_unknown"}],
+            fetcher=fake_fetch,
+        )
+
+        self.assertFalse(result["ok"])
+        self.assertEqual(calls[0][0], "http://face.local:5000/api/faces/annotations/apply")
+        self.assertEqual(calls[0][1], "POST")
