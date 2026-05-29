@@ -2,11 +2,15 @@
 """SmartLab Orange Pi hosted Web console."""
 
 import argparse
+import hmac
+import ipaddress
 import json
 import mimetypes
 import os
 import re
 import subprocess
+import threading
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -19,6 +23,7 @@ from pathlib import Path
 DEFAULT_STATIC_DIR = Path(__file__).resolve().parent / "static"
 DEFAULT_ANNOUNCEMENTS_PATH = Path("/etc/smartlab/announcements.json")
 SERVICE_MAP = {"face": "smartlab-face", "web-console": "smartlab-web-console"}
+MAX_IMAGE_BYTES = 5 * 1024 * 1024
 SECRET_KEY_PATTERN = r"(?:access[_-]?token|password|passwd|psk|ha[_-]token|token|authorization|secret)"
 URL_USERINFO_PATTERN = re.compile(r"(://)([^/?#\s@]+)@")
 SECRET_PATTERNS = [
@@ -79,6 +84,7 @@ class ConsoleConfig:
     ha_base: str = "http://127.0.0.1:8123"
     static_dir: Path = DEFAULT_STATIC_DIR
     announcements_path: Path = DEFAULT_ANNOUNCEMENTS_PATH
+    admin_token: str = ""
 
 
 def config_from_env(environ=None):
@@ -92,6 +98,7 @@ def config_from_env(environ=None):
         port=port,
         face_api_base=environ.get("SMARTLAB_FACE_API", "http://127.0.0.1:5000").rstrip("/"),
         ha_base=environ.get("SMARTLAB_HA_BASE", "http://127.0.0.1:8123").rstrip("/"),
+        admin_token=environ.get("SMARTLAB_CONSOLE_ADMIN_TOKEN", ""),
     )
 
 
@@ -121,10 +128,13 @@ def fetch_json(url, method="GET", payload=None, timeout=5, urlopen=urllib.reques
     return json.loads(body.decode("utf-8"))
 
 
-def fetch_bytes(url, timeout=5, urlopen=urllib.request.urlopen):
+def fetch_bytes(url, timeout=5, urlopen=urllib.request.urlopen, max_bytes=MAX_IMAGE_BYTES):
     request = urllib.request.Request(url)
     with urlopen(request, timeout=timeout) as response:
-        return response.read(), dict(response.headers)
+        body = response.read(max_bytes + 1)
+        if len(body) > max_bytes:
+            raise ValueError("response too large")
+        return body, dict(response.headers)
 
 
 def _face_url(config, path, query=None):
@@ -291,13 +301,35 @@ def run_command(parts, timeout=10, runner=subprocess.run):
     }
 
 
-def restart_console_service(name, command_runner=run_command):
+def _schedule_deferred_restart(callback):
+    def run_later():
+        time.sleep(0.2)
+        callback()
+
+    thread = threading.Thread(target=run_later, daemon=True)
+    thread.start()
+
+
+def restart_console_service(
+    name,
+    command_runner=run_command,
+    defer_self=True,
+    scheduler=_schedule_deferred_restart,
+):
     service = SERVICE_MAP.get(str(name))
     if not service:
         return {
             "ok": False,
             "code": "invalid_service",
             "error": "invalid service",
+        }
+    if service == "smartlab-web-console" and defer_self:
+        scheduler(lambda: command_runner(["systemctl", "restart", service], timeout=30))
+        return {
+            "ok": True,
+            "code": "scheduled",
+            "scheduled": True,
+            "service": service,
         }
     return command_runner(["systemctl", "restart", service], timeout=30)
 
@@ -482,6 +514,38 @@ def _event_media_url(config, event_id, kind):
     return _face_url(config, f"/api/faces/events/{encoded_event_id}/{kind}")
 
 
+def _is_loopback_client(client_address):
+    host = client_address[0] if isinstance(client_address, tuple) else client_address
+    if str(host).lower() == "localhost":
+        return True
+    try:
+        address = ipaddress.ip_address(str(host))
+    except ValueError:
+        return False
+    mapped = getattr(address, "ipv4_mapped", None)
+    if mapped is not None:
+        return mapped.is_loopback
+    return address.is_loopback
+
+
+def _is_authorized_for_maintenance(config, headers, client_address):
+    if _is_loopback_client(client_address):
+        return True
+    configured_token = str(getattr(config, "admin_token", "") or "")
+    if not configured_token:
+        return False
+    request_token = str(headers.get("X-SmartLab-Admin-Token", "") or "")
+    return hmac.compare_digest(configured_token, request_token)
+
+
+def _header_value(headers, name):
+    wanted = name.lower()
+    for key, value in headers.items():
+        if str(key).lower() == wanted:
+            return value
+    return None
+
+
 def make_handler(config):
     class SmartLabConsoleHandler(BaseHTTPRequestHandler):
         server_version = "SmartLabConsole/1.0"
@@ -515,8 +579,12 @@ def make_handler(config):
                 event_media = self._parse_event_media_path(path)
                 if event_media:
                     event_id, kind = event_media
-                    body, headers = fetch_bytes(_event_media_url(config, event_id, kind), timeout=10)
-                    content_type = headers.get("Content-Type") or mimetypes.guess_type(path)[0]
+                    body, headers = fetch_bytes(
+                        _event_media_url(config, event_id, kind),
+                        timeout=10,
+                        max_bytes=MAX_IMAGE_BYTES,
+                    )
+                    content_type = _header_value(headers, "Content-Type") or mimetypes.guess_type(path)[0]
                     self.send_prepared(
                         (
                             200,
@@ -542,6 +610,15 @@ def make_handler(config):
             parsed = urllib.parse.urlparse(self.path)
             path = parsed.path
             try:
+                service_name = self._parse_service_restart_path(path)
+                if service_name:
+                    if not _is_authorized_for_maintenance(config, self.headers, self.client_address):
+                        self.send_api_error("forbidden", code="forbidden", status=403)
+                        return
+                    result = restart_console_service(service_name)
+                    status = 200 if result.get("ok") else 400
+                    self.send_json_payload(result, status=status)
+                    return
                 payload = _json_payload_from_request(self)
                 if path == "/api/console/faces/annotations/preview":
                     self.send_json_payload(
@@ -555,12 +632,6 @@ def make_handler(config):
                     return
                 if path == "/api/console/announcements":
                     self.send_json_payload(console_save_announcements(config, payload))
-                    return
-                service_name = self._parse_service_restart_path(path)
-                if service_name:
-                    result = restart_console_service(service_name)
-                    status = 200 if result.get("ok") else 400
-                    self.send_json_payload(result, status=status)
                     return
                 if path.startswith("/api/"):
                     self.send_api_error("not found", code="not_found", status=404)
@@ -649,6 +720,7 @@ def build_parser():
     parser.add_argument("--ha-base", default=config.ha_base)
     parser.add_argument("--static-dir", default=str(DEFAULT_STATIC_DIR))
     parser.add_argument("--announcements", default=str(DEFAULT_ANNOUNCEMENTS_PATH))
+    parser.add_argument("--admin-token", default=config.admin_token)
     return parser
 
 
@@ -662,6 +734,7 @@ def main(argv=None):
         ha_base=args.ha_base.rstrip("/"),
         static_dir=Path(args.static_dir),
         announcements_path=Path(args.announcements),
+        admin_token=args.admin_token,
     )
     run_server(config)
 

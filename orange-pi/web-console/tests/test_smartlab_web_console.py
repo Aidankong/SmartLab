@@ -15,6 +15,7 @@ SMARTLAB_ENV_KEYS = (
     "SMARTLAB_CONSOLE_PORT",
     "SMARTLAB_FACE_API",
     "SMARTLAB_HA_BASE",
+    "SMARTLAB_CONSOLE_ADMIN_TOKEN",
 )
 
 
@@ -81,6 +82,7 @@ class SmartLabWebConsoleScaffoldTests(unittest.TestCase):
                 "SMARTLAB_CONSOLE_PORT": "9090",
                 "SMARTLAB_FACE_API": "http://face.local:5000/",
                 "SMARTLAB_HA_BASE": "http://ha.local:8123/",
+                "SMARTLAB_CONSOLE_ADMIN_TOKEN": "secret-token",
             }
         )
 
@@ -88,6 +90,7 @@ class SmartLabWebConsoleScaffoldTests(unittest.TestCase):
         self.assertEqual(config.port, 9090)
         self.assertEqual(config.face_api_base, "http://face.local:5000")
         self.assertEqual(config.ha_base, "http://ha.local:8123")
+        self.assertEqual(config.admin_token, "secret-token")
 
     def test_invalid_env_port_does_not_break_import_and_falls_back(self):
         mod = load_module({"SMARTLAB_CONSOLE_PORT": "not-a-number"})
@@ -523,6 +526,53 @@ class SmartLabWebConsoleScaffoldTests(unittest.TestCase):
         self.assertTrue(result["ok"])
         self.assertEqual(calls, [["systemctl", "restart", "smartlab-face"]])
 
+    def test_service_restart_schedules_web_console_without_sync_systemctl(self):
+        calls = []
+        scheduled = []
+
+        def fake_command(parts, **kwargs):
+            calls.append(list(parts))
+            return {"ok": True, "code": "ok", "stdout": "", "stderr": ""}
+
+        result = self.mod.restart_console_service(
+            "web-console",
+            command_runner=fake_command,
+            scheduler=lambda callback: scheduled.append(callback),
+        )
+
+        self.assertEqual(
+            result,
+            {
+                "ok": True,
+                "code": "scheduled",
+                "scheduled": True,
+                "service": "smartlab-web-console",
+            },
+        )
+        self.assertEqual(calls, [])
+        self.assertEqual(len(scheduled), 1)
+
+    def test_fetch_bytes_rejects_oversized_body(self):
+        oversized_body = b"x" * (self.mod.MAX_IMAGE_BYTES + 1)
+
+        class FakeResponse:
+            headers = {"Content-Type": "image/jpeg"}
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, exc_type, exc, tb):
+                return False
+
+            def read(self, size=-1):
+                return oversized_body
+
+        def fake_urlopen(request, timeout):
+            return FakeResponse()
+
+        with self.assertRaises(ValueError):
+            self.mod.fetch_bytes("http://face/image", urlopen=fake_urlopen)
+
     def test_handler_routes_health_as_json(self):
         with tempfile.TemporaryDirectory() as static_dir:
             Path(static_dir, "index.html").write_text("<!doctype html>", encoding="utf-8")
@@ -549,7 +599,7 @@ class SmartLabWebConsoleScaffoldTests(unittest.TestCase):
                 port=0,
                 static_dir=Path(static_dir),
             )
-            response = self._request_from_handler(config, "GET", "/static/missing.js")
+            response = self._request_from_handler(config, "GET", "/static/app.js")
 
         self.assertEqual(response["status"], 404)
         self.assertEqual(response["content_type"], "application/json; charset=utf-8")
@@ -569,16 +619,120 @@ class SmartLabWebConsoleScaffoldTests(unittest.TestCase):
         self.assertEqual(response["content_type"], "text/css")
         self.assertEqual(response["body"], b"body { color: #111; }")
 
-    def _request_from_handler(self, config, method, path, body=None):
-        server = self.mod.ThreadingHTTPServer(
-            ("127.0.0.1", 0), self.mod.make_handler(config)
+    def test_handler_rejects_non_loopback_service_restart_without_token(self):
+        calls = []
+        config = self.mod.ConsoleConfig(admin_token="")
+        original_restart = self.mod.restart_console_service
+        self.mod.restart_console_service = lambda name: calls.append(name) or {"ok": True}
+        try:
+            response = self._request_from_handler(
+                config,
+                "POST",
+                "/api/console/services/face/restart",
+                client_address=("192.0.2.10", 43000),
+            )
+        finally:
+            self.mod.restart_console_service = original_restart
+
+        payload = json.loads(response["body"].decode("utf-8"))
+        self.assertEqual(response["status"], 403)
+        self.assertEqual(payload["code"], "forbidden")
+        self.assertEqual(calls, [])
+
+    def test_handler_allows_non_loopback_service_restart_with_token(self):
+        calls = []
+        config = self.mod.ConsoleConfig(admin_token="secret-token")
+        original_restart = self.mod.restart_console_service
+        self.mod.restart_console_service = lambda name: calls.append(name) or {"ok": True, "code": "ok"}
+        try:
+            response = self._request_from_handler(
+                config,
+                "POST",
+                "/api/console/services/face/restart",
+                headers={"X-SmartLab-Admin-Token": "secret-token"},
+                client_address=("192.0.2.10", 43000),
+            )
+        finally:
+            self.mod.restart_console_service = original_restart
+
+        self.assertEqual(response["status"], 200)
+        self.assertEqual(calls, ["face"])
+
+    def test_handler_rejects_invalid_json_body(self):
+        config = self.mod.ConsoleConfig()
+
+        response = self._request_from_handler(
+            config,
+            "POST",
+            "/api/console/announcements",
+            body=b"{",
+            headers={"Content-Type": "application/json"},
         )
+
+        payload = json.loads(response["body"].decode("utf-8"))
+        self.assertEqual(response["status"], 400)
+        self.assertEqual(payload["code"], "invalid_input")
+
+    def test_handler_proxy_uses_lowercase_content_type_header(self):
+        config = self.mod.ConsoleConfig(face_api_base="http://face.local:5000")
+        original_fetch_bytes = self.mod.fetch_bytes
+        self.mod.fetch_bytes = lambda *args, **kwargs: (b"image-bytes", {"content-type": "image/jpeg"})
+        try:
+            response = self._request_from_handler(
+                config,
+                "GET",
+                "/api/console/faces/events/event%201/thumb",
+            )
+        finally:
+            self.mod.fetch_bytes = original_fetch_bytes
+
+        self.assertEqual(response["status"], 200)
+        self.assertEqual(response["content_type"], "image/jpeg")
+        self.assertEqual(response["body"], b"image-bytes")
+
+    def test_handler_proxy_reports_oversized_image_as_request_failed(self):
+        config = self.mod.ConsoleConfig(face_api_base="http://face.local:5000")
+        original_fetch_bytes = self.mod.fetch_bytes
+        self.mod.fetch_bytes = lambda *args, **kwargs: (_ for _ in ()).throw(ValueError("response too large"))
+        try:
+            response = self._request_from_handler(
+                config,
+                "GET",
+                "/api/console/faces/events/event1/image",
+            )
+        finally:
+            self.mod.fetch_bytes = original_fetch_bytes
+
+        payload = json.loads(response["body"].decode("utf-8"))
+        self.assertEqual(response["status"], 502)
+        self.assertEqual(payload["code"], "request_failed")
+
+    def _request_from_handler(
+        self,
+        config,
+        method,
+        path,
+        body=None,
+        headers=None,
+        client_address=None,
+    ):
+        handler_class = self.mod.make_handler(config)
+
+        class TestServer(self.mod.ThreadingHTTPServer):
+            def finish_request(self, request, address):
+                handler_class(
+                    request,
+                    client_address or address,
+                    self,
+                )
+
+        server = TestServer(("127.0.0.1", 0), handler_class)
         thread = threading.Thread(target=server.serve_forever)
         thread.daemon = True
         thread.start()
         try:
             connection = http.client.HTTPConnection(*server.server_address, timeout=5)
-            connection.request(method, path, body=body)
+            connection.request(method, path, body=body, headers=headers or {})
             response = connection.getresponse()
             body_bytes = response.read()
             return {
