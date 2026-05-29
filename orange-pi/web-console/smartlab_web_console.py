@@ -14,7 +14,8 @@ from pathlib import Path
 
 DEFAULT_STATIC_DIR = Path(__file__).resolve().parent / "static"
 DEFAULT_ANNOUNCEMENTS_PATH = Path("/etc/smartlab/announcements.json")
-SECRET_KEY_PATTERN = r"(?:password|passwd|psk|ha[_-]token|token|authorization|secret)"
+SECRET_KEY_PATTERN = r"(?:access[_-]?token|password|passwd|psk|ha[_-]token|token|authorization|secret)"
+URL_USERINFO_PATTERN = re.compile(r"(://)([^/?#\s@]+)@")
 SECRET_PATTERNS = [
     (
         re.compile(
@@ -96,6 +97,11 @@ def redact_secrets(value):
     return redacted
 
 
+def redact_url(value):
+    redacted = URL_USERINFO_PATTERN.sub(r"\1<redacted>@", str(value))
+    return redact_secrets(redacted)
+
+
 def fetch_json(url, method="GET", payload=None, timeout=5, urlopen=urllib.request.urlopen):
     headers = {"Accept": "application/json"}
     data = None
@@ -169,17 +175,48 @@ def _command_stdout(parts, command_runner=run_command):
     return str(result.get("stdout", "")).strip()
 
 
+def _redacted_command_result(result):
+    redacted = dict(result)
+    for key in ("stdout", "stderr", "error"):
+        if key in redacted:
+            redacted[key] = redact_secrets(redacted[key])
+    return redacted
+
+
 def build_health(config, fetcher=fetch_json, command_runner=run_command):
     errors = {}
-    ip = _command_stdout(["hostname", "-I"], command_runner=command_runner).split()
-    uptime = _command_stdout(["uptime", "-p"], command_runner=command_runner)
+    hostname_result = _redacted_command_result(
+        _call_command(command_runner, ["hostname", "-I"])
+    )
+    uptime_result = _redacted_command_result(_call_command(command_runner, ["uptime", "-p"]))
+    ip = str(hostname_result.get("stdout", "")).strip().split()
+    uptime = str(uptime_result.get("stdout", "")).strip()
+    failed_system_commands = [
+        name
+        for name, result in (
+            ("hostname", hostname_result),
+            ("uptime", uptime_result),
+        )
+        if not result.get("ok")
+    ]
+    orange_pi_status = (
+        "ok"
+        if not failed_system_commands
+        else "down"
+        if len(failed_system_commands) == 2
+        else "degraded"
+    )
 
     health = {
-        "ok": True,
+        "ok": orange_pi_status == "ok",
         "orange_pi": {
-            "status": "ok",
+            "status": orange_pi_status,
             "ip": ip[0] if ip else "",
             "uptime": uptime,
+            "commands": {
+                "hostname": hostname_result,
+                "uptime": uptime_result,
+            },
         },
         "face": {
             "status": "down",
@@ -192,13 +229,21 @@ def build_health(config, fetcher=fetch_json, command_runner=run_command):
         },
         "homeassistant": {
             "status": "down",
-            "url": config.ha_base,
+            "url": redact_url(config.ha_base),
         },
     }
+
+    for command_name in failed_system_commands:
+        result = health["orange_pi"]["commands"][command_name]
+        errors[f"orange_pi.{command_name}"] = result.get(
+            "error", result.get("stderr", result.get("code", "command_failed"))
+        )
 
     try:
         face_health = _call_fetch_json(fetcher, f"{config.face_api_base}/api/health")
         face_status = "ok" if face_health.get("status") == "ok" else "degraded"
+        if face_status != "ok":
+            health["ok"] = False
         health["face"].update(
             {
                 "status": face_status,

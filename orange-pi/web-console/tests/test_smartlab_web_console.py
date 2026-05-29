@@ -243,3 +243,80 @@ class SmartLabWebConsoleScaffoldTests(unittest.TestCase):
         self.assertFalse(health["ok"])
         self.assertEqual(health["face"]["status"], "down")
         self.assertEqual(health["face"]["error"], "connection refused")
+
+    def test_build_health_degrades_when_orange_pi_commands_fail(self):
+        config = self.mod.ConsoleConfig()
+
+        def fake_fetch(url, **kwargs):
+            if url.endswith(":5000/api/health"):
+                return {"status": "ok"}
+            return {"message": "API running."}
+
+        def fake_command(parts):
+            return {
+                "ok": False,
+                "code": "command_failed",
+                "stdout": "",
+                "stderr": "permission denied",
+            }
+
+        health = self.mod.build_health(
+            config, fetcher=fake_fetch, command_runner=fake_command
+        )
+
+        self.assertFalse(health["ok"])
+        self.assertNotEqual(health["orange_pi"]["status"], "ok")
+        self.assertEqual(health["orange_pi"]["commands"]["hostname"]["code"], "command_failed")
+        self.assertEqual(health["orange_pi"]["commands"]["uptime"]["stderr"], "permission denied")
+
+    def test_build_health_marks_top_level_not_ok_when_face_is_degraded(self):
+        config = self.mod.ConsoleConfig()
+
+        def fake_fetch(url, **kwargs):
+            if url.endswith(":5000/api/health"):
+                return {"status": "degraded"}
+            return {"message": "API running."}
+
+        def fake_command(parts):
+            return {"ok": True, "stdout": "", "stderr": ""}
+
+        health = self.mod.build_health(
+            config, fetcher=fake_fetch, command_runner=fake_command
+        )
+
+        self.assertFalse(health["ok"])
+        self.assertEqual(health["face"]["status"], "degraded")
+
+    def test_build_health_redacts_homeassistant_url_userinfo(self):
+        config = self.mod.ConsoleConfig(ha_base="http://user:pass@host:8123")
+
+        def fake_fetch(url, **kwargs):
+            if url.endswith(":5000/api/health"):
+                return {"status": "ok"}
+            return {"message": "API running."}
+
+        def fake_command(parts):
+            return {"ok": True, "stdout": "", "stderr": ""}
+
+        health = self.mod.build_health(
+            config, fetcher=fake_fetch, command_runner=fake_command
+        )
+
+        self.assertNotIn("pass", health["homeassistant"]["url"])
+
+    def test_build_health_redacts_homeassistant_url_access_token(self):
+        config = self.mod.ConsoleConfig(ha_base="http://host:8123/?access_token=abc")
+
+        def fake_fetch(url, **kwargs):
+            if url.endswith(":5000/api/health"):
+                return {"status": "ok"}
+            return {"message": "API running."}
+
+        def fake_command(parts):
+            return {"ok": True, "stdout": "", "stderr": ""}
+
+        health = self.mod.build_health(
+            config, fetcher=fake_fetch, command_runner=fake_command
+        )
+
+        self.assertNotIn("abc", health["homeassistant"]["url"])
