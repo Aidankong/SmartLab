@@ -102,6 +102,40 @@ class SmartLabWebConsoleScaffoldTests(unittest.TestCase):
         self.assertIn("password=<redacted>", redacted)
         self.assertIn("Authorization: <redacted>", redacted)
 
+    def test_redact_secrets_masks_json_key_value_secrets(self):
+        redacted = self.mod.redact_secrets('{"password":"11223344","token":"abc"}')
+
+        self.assertNotIn("11223344", redacted)
+        self.assertNotIn("abc", redacted)
+        self.assertIn("<redacted>", redacted)
+
+    def test_redact_secrets_masks_env_style_assignments(self):
+        value = "HA_TOKEN=abc psk=11223344 passwd=hunter2 secret=value"
+
+        redacted = self.mod.redact_secrets(value)
+
+        self.assertNotIn("abc", redacted)
+        self.assertNotIn("11223344", redacted)
+        self.assertNotIn("hunter2", redacted)
+        self.assertNotIn("value", redacted)
+        self.assertEqual(redacted.count("<redacted>"), 4)
+
+    def test_redact_secrets_masks_cli_flag_values(self):
+        value = "--password 11223344 --ha-token abc --secret hidden"
+
+        redacted = self.mod.redact_secrets(value)
+
+        self.assertNotIn("11223344", redacted)
+        self.assertNotIn("abc", redacted)
+        self.assertNotIn("hidden", redacted)
+        self.assertEqual(redacted.count("<redacted>"), 3)
+
+    def test_redact_secrets_masks_authorization_bearer_string(self):
+        redacted = self.mod.redact_secrets("Authorization: Bearer secret")
+
+        self.assertNotIn("Bearer secret", redacted)
+        self.assertEqual(redacted, "Authorization: <redacted>")
+
     def test_fetch_json_returns_payload_and_status(self):
         calls = []
 

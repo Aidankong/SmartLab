@@ -14,10 +14,37 @@ from pathlib import Path
 
 DEFAULT_STATIC_DIR = Path(__file__).resolve().parent / "static"
 DEFAULT_ANNOUNCEMENTS_PATH = Path("/etc/smartlab/announcements.json")
+SECRET_KEY_PATTERN = r"(?:password|passwd|psk|ha[_-]token|token|authorization|secret)"
 SECRET_PATTERNS = [
-    (re.compile(r"(password\s*=\s*)([^\s]+)", re.IGNORECASE), r"\1<redacted>"),
-    (re.compile(r"(token\s+)([^\s]+)", re.IGNORECASE), r"\1<redacted>"),
-    (re.compile(r"(Authorization:\s*)([^\r\n]+)", re.IGNORECASE), r"\1<redacted>"),
+    (
+        re.compile(
+            rf"((['\"]){SECRET_KEY_PATTERN}\2\s*:\s*(['\"]))(.*?)(\3)",
+            re.IGNORECASE,
+        ),
+        r"\1<redacted>\5",
+    ),
+    (
+        re.compile(rf"(--{SECRET_KEY_PATTERN}\s+)([^\s]+)", re.IGNORECASE),
+        r"\1<redacted>",
+    ),
+    (
+        re.compile(
+            rf"((?<![\w-]){SECRET_KEY_PATTERN}(?![\w-])\s*=\s*)([^\s]+)",
+            re.IGNORECASE,
+        ),
+        r"\1<redacted>",
+    ),
+    (
+        re.compile(
+            rf"((?<![\w-]){SECRET_KEY_PATTERN}(?![\w-])\s*:\s*)([^\r\n]+)",
+            re.IGNORECASE,
+        ),
+        r"\1<redacted>",
+    ),
+    (
+        re.compile(r"((?<![\w-])token\s+)([^\s]+)", re.IGNORECASE),
+        r"\1<redacted>",
+    ),
 ]
 
 
