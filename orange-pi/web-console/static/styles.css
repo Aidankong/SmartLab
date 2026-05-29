@@ -103,7 +103,8 @@ h3 {
   background: var(--surface);
 }
 
-.nav-tabs button {
+.nav-tabs button,
+.button {
   flex: 0 0 auto;
   min-width: 96px;
   min-height: 36px;
@@ -117,13 +118,16 @@ h3 {
 }
 
 .nav-tabs button:hover,
-.nav-tabs button:focus-visible {
+.nav-tabs button:focus-visible,
+.button:hover,
+.button:focus-visible {
   border-color: var(--line-strong);
   color: var(--text);
   outline: none;
 }
 
-.nav-tabs button.active {
+.nav-tabs button.active,
+.button.primary {
   border-color: var(--accent);
   background: #e7f3f6;
   color: var(--accent-strong);
@@ -199,7 +203,8 @@ main {
   color: var(--accent-strong);
 }
 
-.badge-success {
+.badge-success,
+.badge-ok {
   border-color: #a8d5bd;
   background: #eaf7f0;
   color: var(--ok);

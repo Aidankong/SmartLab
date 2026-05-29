@@ -65,6 +65,9 @@ class SmartLabWebConsoleScaffoldTests(unittest.TestCase):
 
         self.assertIn(".status-bar", css)
         self.assertIn(".data-table", css)
+        self.assertIn(".button {", css)
+        self.assertIn(".button.primary {", css)
+        self.assertIn(".badge-ok {", css)
         self.assertNotIn("hero", css.lower())
 
     def test_static_shell_exposes_accessible_tab_semantics(self):
