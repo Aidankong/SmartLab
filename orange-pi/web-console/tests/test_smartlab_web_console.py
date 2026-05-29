@@ -24,6 +24,7 @@ class SmartLabWebConsoleScaffoldTests(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertEqual(headers["Content-Type"], "application/json; charset=utf-8")
         self.assertEqual(headers["Content-Length"], str(len(body)))
+        self.assertIn("欢迎回来".encode("utf-8"), body)
         payload = json.loads(body.decode("utf-8"))
         self.assertEqual(payload, {"ok": True, "message": "欢迎回来"})
 
