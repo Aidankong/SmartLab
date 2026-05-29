@@ -148,6 +148,107 @@ def run_command(parts, timeout=10, runner=subprocess.run):
     }
 
 
+def _call_fetch_json(fetcher, url, timeout=5):
+    try:
+        return fetcher(url, timeout=timeout)
+    except TypeError:
+        return fetcher(url)
+
+
+def _call_command(command_runner, parts, timeout=None):
+    if timeout is None:
+        return command_runner(parts)
+    try:
+        return command_runner(parts, timeout=timeout)
+    except TypeError:
+        return command_runner(parts)
+
+
+def _command_stdout(parts, command_runner=run_command):
+    result = _call_command(command_runner, parts)
+    return str(result.get("stdout", "")).strip()
+
+
+def build_health(config, fetcher=fetch_json, command_runner=run_command):
+    errors = {}
+    ip = _command_stdout(["hostname", "-I"], command_runner=command_runner).split()
+    uptime = _command_stdout(["uptime", "-p"], command_runner=command_runner)
+
+    health = {
+        "ok": True,
+        "orange_pi": {
+            "status": "ok",
+            "ip": ip[0] if ip else "",
+            "uptime": uptime,
+        },
+        "face": {
+            "status": "down",
+            "known_people": 0,
+            "known_samples": 0,
+            "events_total": 0,
+            "unknown_events": 0,
+            "detector": {},
+            "camera_fps": os.environ.get("CAMERA_FPS", "5"),
+        },
+        "homeassistant": {
+            "status": "down",
+            "url": config.ha_base,
+        },
+    }
+
+    try:
+        face_health = _call_fetch_json(fetcher, f"{config.face_api_base}/api/health")
+        face_status = "ok" if face_health.get("status") == "ok" else "degraded"
+        health["face"].update(
+            {
+                "status": face_status,
+                "known_people": face_health.get("known_people", 0),
+                "known_samples": face_health.get("known_samples", 0),
+                "events_total": face_health.get("events_total", 0),
+                "unknown_events": face_health.get("unknown_events", 0),
+                "detector": face_health.get("detector", {}),
+            }
+        )
+    except Exception as exc:
+        health["ok"] = False
+        error = redact_secrets(exc)
+        health["face"]["error"] = error
+        errors["face"] = error
+
+    try:
+        _call_fetch_json(fetcher, f"{config.ha_base}/api/")
+        health["homeassistant"]["status"] = "ok"
+    except Exception as exc:
+        health["ok"] = False
+        error = redact_secrets(exc)
+        health["homeassistant"]["error"] = error
+        errors["homeassistant"] = error
+
+    if errors:
+        health["errors"] = errors
+    return health
+
+
+def build_diagnostics(config, fetcher=fetch_json, command_runner=run_command):
+    command_specs = {
+        "ip_addr": ["ip", "addr"],
+        "ip_route": ["ip", "route"],
+        "disk": ["df", "-h"],
+        "memory": ["free", "-h"],
+        "face_service": ["systemctl", "status", "smartlab-face", "--no-pager"],
+    }
+    return {
+        "ok": True,
+        "health": build_health(
+            config, fetcher=fetcher, command_runner=command_runner
+        ),
+        "commands": {
+            name: _call_command(command_runner, parts, timeout=10)
+            for name, parts in command_specs.items()
+        },
+    }
+
+
 def json_response(payload, status=200, headers=None):
     body = json.dumps(payload, ensure_ascii=False, sort_keys=True).encode("utf-8")
     response_headers = {

@@ -191,3 +191,55 @@ class SmartLabWebConsoleScaffoldTests(unittest.TestCase):
 
         self.assertFalse(result["ok"])
         self.assertEqual(result["code"], "command_timeout")
+
+    def test_build_health_combines_face_ha_and_system_state(self):
+        config = self.mod.ConsoleConfig()
+
+        def fake_fetch(url, **kwargs):
+            if url.endswith(":5000/api/health"):
+                return {
+                    "status": "ok",
+                    "known_people": 1,
+                    "known_samples": 3,
+                    "events_total": 7,
+                    "unknown_events": 2,
+                    "detector": {"backend": "opencv_cascade", "available": True},
+                }
+            if url.endswith(":8123/api/"):
+                return {"message": "API running."}
+            raise AssertionError(f"unexpected URL: {url}")
+
+        def fake_command(parts):
+            if parts == ["hostname", "-I"]:
+                return {"ok": True, "stdout": "192.168.10.55\n", "stderr": ""}
+            if parts == ["uptime", "-p"]:
+                return {"ok": True, "stdout": "up 2 hours\n", "stderr": ""}
+            return {"ok": True, "stdout": "", "stderr": ""}
+
+        health = self.mod.build_health(
+            config, fetcher=fake_fetch, command_runner=fake_command
+        )
+
+        self.assertTrue(health["ok"])
+        self.assertEqual(health["orange_pi"]["ip"], "192.168.10.55")
+        self.assertEqual(health["face"]["known_people"], 1)
+        self.assertEqual(health["homeassistant"]["status"], "ok")
+
+    def test_build_health_degrades_when_face_api_is_down(self):
+        config = self.mod.ConsoleConfig()
+
+        def fake_fetch(url, **kwargs):
+            if url.endswith(":5000/api/health"):
+                raise RuntimeError("connection refused")
+            return {"message": "API running."}
+
+        def fake_command(parts):
+            return {"ok": False, "stdout": "", "stderr": ""}
+
+        health = self.mod.build_health(
+            config, fetcher=fake_fetch, command_runner=fake_command
+        )
+
+        self.assertFalse(health["ok"])
+        self.assertEqual(health["face"]["status"], "down")
+        self.assertEqual(health["face"]["error"], "connection refused")
