@@ -36,46 +36,18 @@
         <h2 id="overviewTitle">运行总览</h2>
         <span class="badge badge-info">本机维护</span>
       </div>
-      <div class="grid overview-grid">
+      <div class="toolbar">
+        <button id="refreshHealth" class="button primary" type="button">刷新状态</button>
+      </div>
+      <div id="overviewGrid" class="grid overview-grid">
         <article class="panel">
-          <h3>服务状态</h3>
-          <dl class="metric-list">
-            <div>
-              <dt>人脸 API</dt>
-              <dd id="faceStatus">待检测</dd>
-            </div>
-            <div>
-              <dt>Home Assistant</dt>
-              <dd id="haStatus">待检测</dd>
-            </div>
-          </dl>
+          <h3>状态加载中</h3>
+          <p class="empty-state">等待健康检查结果</p>
         </article>
-        <article class="panel">
-          <h3>识别队列</h3>
-          <dl class="metric-list">
-            <div>
-              <dt>已知人员</dt>
-              <dd id="knownPeople">0</dd>
-            </div>
-            <div>
-              <dt>待处理事件</dt>
-              <dd id="pendingEvents">0</dd>
-            </div>
-          </dl>
-        </article>
-        <article class="panel">
-          <h3>设备信息</h3>
-          <dl class="metric-list">
-            <div>
-              <dt>IP 地址</dt>
-              <dd id="deviceIp">未知</dd>
-            </div>
-            <div>
-              <dt>运行时间</dt>
-              <dd id="deviceUptime">未知</dd>
-            </div>
-          </dl>
-        </article>
+      </div>
+      <div class="panel recent-events-panel">
+        <h2>最近事件</h2>
+        <div id="recentEvents" class="empty-state">事件列表稍后加载</div>
       </div>
     </section>
 
@@ -147,22 +119,10 @@
         <h2 id="diagnosticsTitle">诊断日志</h2>
         <span class="badge badge-muted">待采集</span>
       </div>
-      <div class="panel">
-        <table class="data-table">
-          <thead>
-            <tr>
-              <th>项目</th>
-              <th>状态</th>
-              <th>摘要</th>
-            </tr>
-          </thead>
-          <tbody id="diagnosticRows">
-            <tr>
-              <td colspan="3" class="empty-state">暂无诊断结果</td>
-            </tr>
-          </tbody>
-        </table>
+      <div class="toolbar">
+        <button id="refreshDiagnostics" class="button primary" type="button">生成诊断</button>
       </div>
+      <pre id="diagnosticsOutput" class="log-box">尚未生成诊断</pre>
     </section>
   </main>
 

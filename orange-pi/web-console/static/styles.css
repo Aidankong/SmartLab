@@ -156,6 +156,13 @@ main {
   margin-bottom: 16px;
 }
 
+.toolbar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 16px;
+}
+
 .grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -174,6 +181,11 @@ main {
   border-radius: 8px;
   background: var(--surface);
   box-shadow: var(--shadow);
+}
+
+.recent-events-panel {
+  min-height: 112px;
+  margin-top: 16px;
 }
 
 .badge {
@@ -317,6 +329,23 @@ textarea {
   text-align: center;
 }
 
+.log-box {
+  min-height: 340px;
+  margin: 0;
+  padding: 16px;
+  overflow: auto;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: #101820;
+  color: #e9f0f4;
+  font-family: Consolas, "SFMono-Regular", "Microsoft YaHei UI", monospace;
+  font-size: 13px;
+  line-height: 1.55;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  box-shadow: var(--shadow);
+}
+
 @media (max-width: 760px) {
   .status-bar {
     align-items: flex-start;
@@ -344,6 +373,11 @@ textarea {
     flex-direction: column;
   }
 
+  .toolbar {
+    align-items: stretch;
+    flex-direction: column;
+  }
+
   .grid,
   .overview-grid {
     grid-template-columns: 1fr;
@@ -354,6 +388,7 @@ textarea {
     padding: 16px;
   }
 
+  .button,
   .command-button {
     width: 100%;
   }

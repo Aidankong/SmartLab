@@ -59,6 +59,20 @@ class SmartLabWebConsoleScaffoldTests(unittest.TestCase):
         ):
             self.assertIn(f'id="{section_id}"', html)
 
+    def test_overview_and_diagnostics_task8_markup_exists(self):
+        static_dir = MODULE_PATH.parents[0] / "static"
+        html = (static_dir / "index.html").read_text(encoding="utf-8")
+
+        self.assertIn('id="refreshHealth" class="button primary"', html)
+        self.assertIn(">刷新状态</button>", html)
+        self.assertIn('id="overviewGrid" class="grid overview-grid"', html)
+        self.assertIn("<h2>最近事件</h2>", html)
+        self.assertIn('id="recentEvents"', html)
+        self.assertIn('id="refreshDiagnostics" class="button primary"', html)
+        self.assertIn(">生成诊断</button>", html)
+        self.assertIn('id="diagnosticsOutput" class="log-box"', html)
+        self.assertIn("尚未生成诊断", html)
+
     def test_css_uses_non_marketing_operational_layout(self):
         static_dir = MODULE_PATH.parents[0] / "static"
         css = (static_dir / "styles.css").read_text(encoding="utf-8")
@@ -68,6 +82,8 @@ class SmartLabWebConsoleScaffoldTests(unittest.TestCase):
         self.assertIn(".button {", css)
         self.assertIn(".button.primary {", css)
         self.assertIn(".badge-ok {", css)
+        self.assertIn(".toolbar {", css)
+        self.assertIn(".log-box {", css)
         self.assertNotIn("hero", css.lower())
 
     def test_static_shell_exposes_accessible_tab_semantics(self):
@@ -118,9 +134,29 @@ class SmartLabWebConsoleScaffoldTests(unittest.TestCase):
         static_dir = MODULE_PATH.parents[0] / "static"
         js = (static_dir / "app.js").read_text(encoding="utf-8")
 
-        self.assertIn("function renderOverview(lastRefreshText)", js)
-        self.assertIn("renderOverview(error.message)", js)
+        self.assertIn("function renderOverview(health, lastRefreshText)", js)
+        self.assertIn("renderOverview(", js)
+        self.assertIn("刷新失败：", js)
+        self.assertIn("error.message", js)
         self.assertNotIn('setText("#lastRefresh", error.message)', js)
+
+    def test_app_exposes_task8_overview_diagnostics_behaviors(self):
+        static_dir = MODULE_PATH.parents[0] / "static"
+        js = (static_dir / "app.js").read_text(encoding="utf-8")
+
+        self.assertIn("function escapeHtml", js)
+        self.assertIn("function badge(status)", js)
+        self.assertIn("badge-ok", js)
+        self.assertIn("badge-danger", js)
+        self.assertIn("function renderOverview(health, lastRefreshText)", js)
+        self.assertIn("function refreshHealth()", js)
+        self.assertIn('apiJson("/api/console/health")', js)
+        self.assertIn("function refreshDiagnostics()", js)
+        self.assertIn('apiJson("/api/console/diagnostics")', js)
+        self.assertIn("JSON.stringify", js)
+        self.assertIn("诊断失败：", js)
+        self.assertIn('qs("#refreshHealth")', js)
+        self.assertIn('qs("#refreshDiagnostics")', js)
 
     def test_app_json_errors_use_http_status_when_payload_is_not_json(self):
         static_dir = MODULE_PATH.parents[0] / "static"

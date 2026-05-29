@@ -43,6 +43,15 @@ function setText(selector, value) {
   }
 }
 
+function escapeHtml(value) {
+  return String(value ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
 function formatRefreshTime(date = new Date()) {
   return date.toLocaleTimeString("zh-CN", {
     hour: "2-digit",
@@ -58,6 +67,25 @@ function updateConnectionStatus(kind, text) {
   }
   badge.className = `badge badge-${kind}`;
   badge.textContent = text;
+}
+
+function statusText(status) {
+  if (status === "ok") {
+    return "正常";
+  }
+  if (status === "down") {
+    return "离线";
+  }
+  if (status === "degraded") {
+    return "降级";
+  }
+  return status || "未知";
+}
+
+function badge(status) {
+  const badgeClass =
+    status === "ok" ? "badge-ok" : status === "down" ? "badge-danger" : "badge-warning";
+  return `<span class="badge ${badgeClass}">${escapeHtml(statusText(status))}</span>`;
 }
 
 function setActiveTab(tab) {
@@ -108,38 +136,107 @@ function initTabs() {
   });
 }
 
-function renderOverview(lastRefreshText) {
-  const health = state.health || {};
-  const face = health.face || {};
-  const ha = health.homeassistant || {};
-  const device = health.orange_pi || {};
+function renderMetric(label, value) {
+  const displayValue = value === undefined || value === null || value === "" ? "未知" : value;
+  return `
+    <div>
+      <dt>${escapeHtml(label)}</dt>
+      <dd>${escapeHtml(displayValue)}</dd>
+    </div>
+  `;
+}
 
-  setText("#faceStatus", face.status || "待检测");
-  setText("#haStatus", ha.status || "待检测");
-  setText("#knownPeople", String(face.known_people || 0));
-  setText("#pendingEvents", String(state.queue.length || face.unknown_events || 0));
-  setText("#deviceIp", device.ip || "未知");
-  setText("#deviceUptime", device.uptime || "未知");
+function renderCard(title, status, metrics) {
+  return `
+    <article class="panel">
+      <div class="section-heading">
+        <h3>${escapeHtml(title)}</h3>
+        ${badge(status)}
+      </div>
+      <dl class="metric-list">
+        ${metrics.map(([label, value]) => renderMetric(label, value)).join("")}
+      </dl>
+    </article>
+  `;
+}
+
+function renderOverview(health, lastRefreshText) {
+  const overview = health || {};
+  state.health = overview;
+  const face = overview.face || {};
+  const ha = overview.homeassistant || {};
+  const device = overview.orange_pi || {};
+  const detector = face.detector || {};
+  const grid = qs("#overviewGrid");
+  const recentEvents = qs("#recentEvents");
+
+  if (grid) {
+    grid.innerHTML = [
+      renderCard("Orange Pi", device.status, [
+        ["IP", device.ip],
+        ["运行时间", device.uptime],
+      ]),
+      renderCard("Home Assistant", ha.status, [["URL", ha.url]]),
+      renderCard("人脸服务", face.status, [
+        ["已知人员", face.known_people],
+        ["样本数量", face.known_samples],
+        ["陌生事件", face.unknown_events],
+        ["检测后端", detector.backend],
+      ]),
+      renderCard("摄像头", face.status, [
+        ["帧率", face.camera_fps],
+        ["检测后端", detector.backend],
+      ]),
+    ].join("");
+  }
+
+  if (recentEvents) {
+    recentEvents.textContent = "事件列表稍后加载";
+  }
   if (lastRefreshText) {
     setText("#lastRefresh", lastRefreshText);
   }
 }
 
-async function initOverview() {
+async function refreshHealth() {
   updateConnectionStatus("muted", "连接中");
   try {
     state.health = await apiJson("/api/console/health");
-    updateConnectionStatus(state.health.ok ? "success" : "warning", state.health.ok ? "运行正常" : "状态异常");
-    renderOverview(`刷新于 ${formatRefreshTime()}`);
+    updateConnectionStatus(state.health.ok ? "ok" : "warning", state.health.ok ? "运行正常" : "状态异常");
+    renderOverview(state.health, `刷新于 ${formatRefreshTime()}`);
   } catch (error) {
     state.health = null;
     updateConnectionStatus("danger", "连接失败");
-    renderOverview(error.message);
+    renderOverview(
+      {
+        ok: false,
+        orange_pi: { status: "down", error: error.message },
+        homeassistant: { status: "down", error: error.message },
+        face: { status: "down", error: error.message },
+      },
+      `刷新失败：${error.message}`
+    );
+  }
+}
+
+async function refreshDiagnostics() {
+  const output = qs("#diagnosticsOutput");
+  if (!output) {
+    return;
+  }
+  output.textContent = "正在生成诊断...";
+  try {
+    const diagnostics = await apiJson("/api/console/diagnostics");
+    output.textContent = JSON.stringify(diagnostics, null, 2);
+  } catch (error) {
+    output.textContent = `诊断失败：${error.message}`;
   }
 }
 
 document.addEventListener("DOMContentLoaded", () => {
   initTabs();
   setActiveTab(state.activeTab);
-  initOverview();
+  qs("#refreshHealth")?.addEventListener("click", refreshHealth);
+  qs("#refreshDiagnostics")?.addEventListener("click", refreshDiagnostics);
+  refreshHealth();
 });
