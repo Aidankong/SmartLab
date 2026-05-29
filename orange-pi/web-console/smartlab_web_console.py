@@ -24,19 +24,36 @@ SECRET_PATTERNS = [
         r"\1<redacted>\5",
     ),
     (
-        re.compile(rf"(--{SECRET_KEY_PATTERN}\s+)([^\s]+)", re.IGNORECASE),
-        r"\1<redacted>",
+        re.compile(
+            rf"(--{SECRET_KEY_PATTERN})(\s+|=)([^\s]+)",
+            re.IGNORECASE,
+        ),
+        r"\1\2<redacted>",
     ),
     (
         re.compile(
-            rf"((?<![\w-]){SECRET_KEY_PATTERN}(?![\w-])\s*=\s*)([^\s]+)",
+            rf"((?<![\w-]){SECRET_KEY_PATTERN}(?![\w-])\s*=\s*(['\"]))(.*?)(\2)",
+            re.IGNORECASE,
+        ),
+        r"\1<redacted>\4",
+    ),
+    (
+        re.compile(
+            rf"((?<![\w-]){SECRET_KEY_PATTERN}(?![\w-])\s*:\s*(['\"]))(.*?)(\2)",
+            re.IGNORECASE,
+        ),
+        r"\1<redacted>\4",
+    ),
+    (
+        re.compile(
+            rf"((?<![\w-]){SECRET_KEY_PATTERN}(?![\w-])\s*=\s*)([^'\"\s][^\s]*)",
             re.IGNORECASE,
         ),
         r"\1<redacted>",
     ),
     (
         re.compile(
-            rf"((?<![\w-]){SECRET_KEY_PATTERN}(?![\w-])\s*:\s*)([^\r\n]+)",
+            rf"((?<![\w-]){SECRET_KEY_PATTERN}(?![\w-])\s*:\s*)([^'\"\r\n][^\r\n]*)",
             re.IGNORECASE,
         ),
         r"\1<redacted>",
