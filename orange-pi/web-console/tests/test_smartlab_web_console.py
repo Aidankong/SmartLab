@@ -184,6 +184,37 @@ class SmartLabWebConsoleScaffoldTests(unittest.TestCase):
         self.assertEqual(payload, {"status": "ok"})
         self.assertEqual(calls, [("http://face/api/health", 3)])
 
+    def test_console_announcement_payload_maps_to_face_api_legacy_shape(self):
+        config = self.mod.ConsoleConfig(face_api_base="http://face.local:5000")
+        calls = []
+
+        def fake_fetch(url, method="GET", payload=None, timeout=5):
+            calls.append((url, method, payload, timeout))
+            return {"ok": True, "config": payload or {}}
+
+        result = self.mod.console_save_announcements(
+            config,
+            {
+                "default_known_text": "欢迎回来",
+                "stranger_enabled": False,
+                "stranger_text": "检测到陌生人",
+            },
+            fetcher=fake_fetch,
+        )
+
+        self.assertTrue(result["ok"])
+        self.assertEqual(calls[0][0], "http://face.local:5000/api/faces/announcement-config")
+        self.assertEqual(calls[0][1], "POST")
+        self.assertEqual(
+            calls[0][2],
+            {
+                "known_spoken_text": "欢迎回来",
+                "unknown_spoken_enabled": False,
+                "unknown_spoken_text": "检测到陌生人",
+                "people": {},
+            },
+        )
+
     def test_run_command_timeout_is_reported_as_single_object(self):
         def fake_run(*args, **kwargs):
             raise self.mod.subprocess.TimeoutExpired(["systemctl"], 5)

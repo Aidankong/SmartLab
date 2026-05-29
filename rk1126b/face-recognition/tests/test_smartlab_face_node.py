@@ -375,6 +375,57 @@ class SmartLabFaceNodeTests(unittest.TestCase):
         self.assertEqual(person["spoken_text"], "")
         self.assertEqual(person["message"], "注意，检测到陌生人")
 
+    def test_announcement_config_prefers_etc_schema_and_keeps_legacy_keys(self):
+        node = load_module()
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            data_dir = root / "data"
+            etc_path = root / "announcements.json"
+            etc_path.write_text(
+                json.dumps(
+                    {
+                        "schema_version": 1,
+                        "default_known_text": "欢迎回来",
+                        "stranger_enabled": False,
+                        "stranger_text": "检测到陌生人",
+                        "people": {
+                            "Aidan": {
+                                "enabled": True,
+                                "text": "欢迎回来，Aidan",
+                            }
+                        },
+                    },
+                    ensure_ascii=False,
+                ),
+                encoding="utf-8",
+            )
+
+            config = node.FaceAnnouncementConfig(data_dir, config_path=etc_path).load()
+
+        self.assertEqual(config["known_spoken_text"], "欢迎回来")
+        self.assertFalse(config["unknown_spoken_enabled"])
+        self.assertEqual(config["people"]["Aidan"]["text"], "欢迎回来，Aidan")
+
+    def test_add_announcement_fields_uses_person_override_before_default(self):
+        node = load_module()
+        match = {"is_known": True, "name": "Aidan", "greeting": ""}
+        config = {
+            "known_spoken_text": "欢迎回来",
+            "unknown_spoken_enabled": True,
+            "unknown_spoken_text": "检测到陌生人",
+            "people": {
+                "Aidan": {
+                    "enabled": True,
+                    "text": "欢迎回来，Aidan",
+                }
+            },
+        }
+
+        result = node.add_announcement_fields(match, config)
+
+        self.assertEqual(result["spoken_text"], "欢迎回来，Aidan")
+
     def test_face_quality_gate_rejects_low_confidence_and_tiny_boxes(self):
         node = load_module()
 

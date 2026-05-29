@@ -192,7 +192,12 @@ DEFAULT_ANNOUNCEMENT_CONFIG = {
     "known_spoken_text": "欢迎回来",
     "unknown_spoken_enabled": True,
     "unknown_spoken_text": "注意，检测到陌生人进入实验室",
+    "people": {},
 }
+
+
+def announcement_config_path():
+    return Path(os.environ.get("SMARTLAB_ANNOUNCEMENTS_CONFIG", "/etc/smartlab/announcements.json"))
 
 
 def parse_bool(value):
@@ -209,44 +214,121 @@ def parse_bool(value):
 
 
 class FaceAnnouncementConfig:
-    def __init__(self, data_dir):
-        self.path = Path(data_dir) / "announcement_config.json"
+    def __init__(self, data_dir, config_path=None):
+        self.path = Path(config_path) if config_path else announcement_config_path()
+        self.legacy_path = Path(data_dir) / "announcement_config.json"
 
     def load(self):
         config = dict(DEFAULT_ANNOUNCEMENT_CONFIG)
-        if self.path.exists():
+        path = self.path if self.path.exists() else self.legacy_path
+        if path.exists():
             try:
-                loaded = json.loads(self.path.read_text(encoding="utf-8"))
+                loaded = json.loads(path.read_text(encoding="utf-8"))
                 if isinstance(loaded, dict):
                     config.update(loaded)
             except (OSError, json.JSONDecodeError):
-                LOG.warning("Could not read announcement config: %s", self.path)
+                LOG.warning("Could not read announcement config: %s", path)
         return self.normalize(config)
 
     def normalize(self, config):
         merged = dict(DEFAULT_ANNOUNCEMENT_CONFIG)
         merged.update(config or {})
+        known_text = str(
+            merged.get("default_known_text")
+            or merged.get("known_spoken_text")
+            or DEFAULT_ANNOUNCEMENT_CONFIG["known_spoken_text"]
+        ).strip()
+        unknown_enabled = parse_bool(
+            merged.get("stranger_enabled", merged.get("unknown_spoken_enabled", True))
+        )
+        unknown_text = str(
+            merged.get("stranger_text")
+            or merged.get("unknown_spoken_text")
+            or DEFAULT_ANNOUNCEMENT_CONFIG["unknown_spoken_text"]
+        ).strip()
+        people = {}
+        raw_people = merged.get("people", {})
+        if isinstance(raw_people, dict):
+            for name, info in raw_people.items():
+                if not isinstance(info, dict):
+                    continue
+                clean_name = str(name).strip()
+                if not clean_name:
+                    continue
+                people[clean_name] = {
+                    "enabled": parse_bool(info.get("enabled", True)),
+                    "text": str(info.get("text") or "").strip(),
+                }
         return {
             "schema_version": 1,
-            "known_spoken_text": str(merged.get("known_spoken_text") or DEFAULT_ANNOUNCEMENT_CONFIG["known_spoken_text"]).strip(),
-            "unknown_spoken_enabled": parse_bool(merged.get("unknown_spoken_enabled", True)),
-            "unknown_spoken_text": str(merged.get("unknown_spoken_text") or DEFAULT_ANNOUNCEMENT_CONFIG["unknown_spoken_text"]).strip(),
+            "known_spoken_text": known_text,
+            "default_known_text": known_text,
+            "unknown_spoken_enabled": unknown_enabled,
+            "stranger_enabled": unknown_enabled,
+            "unknown_spoken_text": unknown_text,
+            "stranger_text": unknown_text,
+            "people": people,
         }
 
     def save(self, updates):
         config = self.load()
-        for key in ("known_spoken_text", "unknown_spoken_enabled", "unknown_spoken_text"):
+        for key in (
+            "known_spoken_text",
+            "default_known_text",
+            "unknown_spoken_enabled",
+            "stranger_enabled",
+            "unknown_spoken_text",
+            "stranger_text",
+            "people",
+        ):
             if key in updates and updates[key] is not None:
                 config[key] = updates[key]
+        if updates.get("known_spoken_text") is not None:
+            config["default_known_text"] = updates["known_spoken_text"]
+        if updates.get("default_known_text") is not None:
+            config["known_spoken_text"] = updates["default_known_text"]
+        if updates.get("unknown_spoken_enabled") is not None:
+            config["stranger_enabled"] = updates["unknown_spoken_enabled"]
+        if updates.get("stranger_enabled") is not None:
+            config["unknown_spoken_enabled"] = updates["stranger_enabled"]
+        if updates.get("unknown_spoken_text") is not None:
+            config["stranger_text"] = updates["unknown_spoken_text"]
+        if updates.get("stranger_text") is not None:
+            config["unknown_spoken_text"] = updates["stranger_text"]
         config = self.normalize(config)
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        self.path.write_text(json.dumps(config, ensure_ascii=False, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+        new_schema = {
+            "schema_version": 1,
+            "default_known_text": config["default_known_text"],
+            "stranger_enabled": config["stranger_enabled"],
+            "stranger_text": config["stranger_text"],
+            "people": config["people"],
+        }
+        self.path.write_text(json.dumps(new_schema, ensure_ascii=False, indent=2, sort_keys=True) + "\n", encoding="utf-8")
         return config
+
+
+def _person_announcement(match, config):
+    people = config.get("people", {})
+    if not isinstance(people, dict):
+        return None
+    person = people.get(str(match.get("name") or "").strip())
+    if not isinstance(person, dict):
+        return None
+    if not parse_bool(person.get("enabled", True)):
+        return ""
+    text = str(person.get("text") or "").strip()
+    return text or None
 
 
 def add_announcement_fields(match, config):
     if match.get("is_known"):
-        spoken_text = str(match.get("greeting") or config.get("known_spoken_text") or DEFAULT_ANNOUNCEMENT_CONFIG["known_spoken_text"]).strip()
+        person_text = _person_announcement(match, config)
+        spoken_text = str(
+            person_text
+            if person_text is not None
+            else match.get("greeting") or config.get("known_spoken_text") or DEFAULT_ANNOUNCEMENT_CONFIG["known_spoken_text"]
+        ).strip()
         match["kind"] = "face_known"
         match["announce"] = bool(spoken_text)
         match["spoken_text"] = spoken_text

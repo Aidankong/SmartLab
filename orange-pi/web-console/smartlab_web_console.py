@@ -186,6 +186,76 @@ def console_apply_annotations(config, items, fetcher=fetch_json):
     )
 
 
+def _parse_bool(value):
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, (int, float)):
+        return bool(value)
+    text = str(value).strip().lower()
+    if text in {"1", "true", "yes", "on"}:
+        return True
+    if text in {"0", "false", "no", "off"}:
+        return False
+    return bool(value)
+
+
+def normalize_console_announcements(config):
+    if isinstance(config, Mapping) and isinstance(config.get("config"), Mapping):
+        config = config["config"]
+    if not isinstance(config, Mapping):
+        config = {}
+    default_known_text = str(
+        config.get("default_known_text") or config.get("known_spoken_text") or ""
+    ).strip()
+    stranger_enabled = _parse_bool(
+        config.get("stranger_enabled", config.get("unknown_spoken_enabled", True))
+    )
+    stranger_text = str(
+        config.get("stranger_text") or config.get("unknown_spoken_text") or ""
+    ).strip()
+    people = {}
+    raw_people = config.get("people", {})
+    if isinstance(raw_people, Mapping):
+        for name, person in raw_people.items():
+            if not isinstance(person, Mapping):
+                continue
+            clean_name = str(name).strip()
+            if not clean_name:
+                continue
+            people[clean_name] = {
+                "enabled": _parse_bool(person.get("enabled", True)),
+                "text": str(person.get("text") or "").strip(),
+            }
+    return {
+        "schema_version": 1,
+        "default_known_text": default_known_text,
+        "stranger_enabled": stranger_enabled,
+        "stranger_text": stranger_text,
+        "people": people,
+    }
+
+
+def console_get_announcements(config, fetcher=fetch_json):
+    result = fetcher(_face_url(config, "/api/faces/announcement-config"), timeout=6)
+    return {"ok": True, "config": normalize_console_announcements(result)}
+
+
+def console_save_announcements(config, payload, fetcher=fetch_json):
+    normalized = normalize_console_announcements(payload)
+    legacy_payload = {
+        "known_spoken_text": normalized["default_known_text"],
+        "unknown_spoken_enabled": normalized["stranger_enabled"],
+        "unknown_spoken_text": normalized["stranger_text"],
+        "people": normalized["people"],
+    }
+    return fetcher(
+        _face_url(config, "/api/faces/announcement-config"),
+        method="POST",
+        payload=legacy_payload,
+        timeout=10,
+    )
+
+
 def run_command(parts, timeout=10, runner=subprocess.run):
     try:
         completed = runner(
