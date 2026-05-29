@@ -2,6 +2,7 @@ import importlib.util
 import http.client
 import json
 import os
+import subprocess
 import tempfile
 import threading
 import unittest
@@ -150,13 +151,151 @@ class SmartLabWebConsoleScaffoldTests(unittest.TestCase):
         self.assertIn("badge-danger", js)
         self.assertIn("function renderOverview(health, lastRefreshText)", js)
         self.assertIn("function refreshHealth()", js)
-        self.assertIn('apiJson("/api/console/health")', js)
+        self.assertIn('apiJson("/api/console/health", {}, true)', js)
         self.assertIn("function refreshDiagnostics()", js)
-        self.assertIn('apiJson("/api/console/diagnostics")', js)
+        self.assertIn('apiJson("/api/console/diagnostics", {}, true)', js)
         self.assertIn("JSON.stringify", js)
         self.assertIn("诊断失败：", js)
         self.assertIn('qs("#refreshHealth")', js)
         self.assertIn('qs("#refreshDiagnostics")', js)
+
+    def test_console_js_renders_degraded_payloads_and_escapes_values(self):
+        app_js = MODULE_PATH.parents[0] / "static" / "app.js"
+        script = f"""
+const fs = require("fs");
+const vm = require("vm");
+
+class Element {{
+  constructor(id) {{
+    this.id = id;
+    this.textContent = "";
+    this.innerHTML = "";
+    this.className = "";
+    this.hidden = false;
+    this.dataset = {{}};
+    this.tabIndex = 0;
+    this.classList = {{ toggle() {{}} }};
+  }}
+  addEventListener() {{}}
+  setAttribute(name, value) {{ this[name] = value; }}
+  focus() {{}}
+}}
+
+const elements = new Map();
+function element(selector) {{
+  if (!elements.has(selector)) {{
+    elements.set(selector, new Element(selector));
+  }}
+  return elements.get(selector);
+}}
+
+const context = {{
+  console,
+  Date,
+  JSON,
+  fetch: async (path) => {{
+    const payloads = {{
+      "/api/console/health": {{
+        ok: false,
+        orange_pi: {{
+          status: "ok",
+          ip: "192.168.1.25",
+          uptime: "up 3 hours"
+        }},
+        homeassistant: {{
+          status: "down",
+          url: "http://ha.local:8123"
+        }},
+        face: {{
+          status: "degraded",
+          known_people: 2,
+          known_samples: 5,
+          unknown_events: 7,
+          camera_fps: "12",
+          detector: {{ backend: "<img src=x onerror=alert(1)>" }}
+        }}
+      }},
+      "/api/console/diagnostics": {{
+        ok: false,
+        commands: {{
+          disk: {{
+            ok: false,
+            stderr: "disk unavailable"
+          }}
+        }}
+      }}
+    }};
+    return {{
+      ok: true,
+      status: 200,
+      text: async () => JSON.stringify(payloads[path])
+    }};
+  }},
+  document: {{
+    querySelector: element,
+    querySelectorAll: () => [],
+    addEventListener: () => {{}}
+  }}
+}};
+
+vm.createContext(context);
+vm.runInContext(fs.readFileSync({json.dumps(str(app_js))}, "utf8"), context);
+
+(async () => {{
+  await context.refreshHealth();
+  await context.refreshDiagnostics();
+  context.fetch = async () => ({{
+    ok: true,
+    status: 200,
+    text: async () => JSON.stringify({{ ok: false, error: "action failed" }})
+  }});
+  let defaultNotOkRejected = false;
+  try {{
+    await context.apiJson("/api/console/action");
+  }} catch (_error) {{
+    defaultNotOkRejected = true;
+  }}
+  context.fetch = async () => ({{
+    ok: true,
+    status: 200,
+    text: async () => "not json"
+  }});
+  let invalidJsonRejected = false;
+  try {{
+    await context.apiJson("/api/console/health", {{}}, true);
+  }} catch (_error) {{
+    invalidJsonRejected = true;
+  }}
+  process.stdout.write(JSON.stringify({{
+    overviewHtml: element("#overviewGrid").innerHTML,
+    diagnosticsText: element("#diagnosticsOutput").textContent,
+    statusClass: element("#connectionStatus").className,
+    lastRefresh: element("#lastRefresh").textContent,
+    defaultNotOkRejected,
+    invalidJsonRejected
+  }}));
+}})().catch((error) => {{
+  console.error(error && error.stack ? error.stack : error);
+  process.exit(1);
+}});
+"""
+        result = subprocess.run(
+            ["node", "-e", script],
+            check=True,
+            capture_output=True,
+            encoding="utf-8",
+            text=True,
+        )
+        payload = json.loads(result.stdout)
+
+        self.assertIn("192.168.1.25", payload["overviewHtml"])
+        self.assertIn("up 3 hours", payload["overviewHtml"])
+        self.assertIn("disk unavailable", payload["diagnosticsText"])
+        self.assertIn("badge-warning", payload["statusClass"])
+        self.assertNotIn("<img src=x onerror=alert(1)>", payload["overviewHtml"])
+        self.assertIn("&lt;img src=x onerror=alert(1)&gt;", payload["overviewHtml"])
+        self.assertTrue(payload["defaultNotOkRejected"])
+        self.assertTrue(payload["invalidJsonRejected"])
 
     def test_app_json_errors_use_http_status_when_payload_is_not_json(self):
         static_dir = MODULE_PATH.parents[0] / "static"

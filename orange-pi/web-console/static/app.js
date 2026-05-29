@@ -9,7 +9,7 @@ const state = {
 const qs = (selector, root = document) => root.querySelector(selector);
 const qsa = (selector, root = document) => Array.from(root.querySelectorAll(selector));
 
-async function apiJson(path, options = {}) {
+async function apiJson(path, options = {}, allowNotOk = false) {
   const headers = {
     Accept: "application/json",
     "Content-Type": "application/json",
@@ -30,7 +30,10 @@ async function apiJson(path, options = {}) {
   if (!response.ok) {
     throw new Error(payload?.error || `请求失败: HTTP ${response.status}`);
   }
-  if (payload && payload.ok === false) {
+  if (!payload) {
+    throw new Error("响应不是有效 JSON");
+  }
+  if (!allowNotOk && payload && payload.ok === false) {
     throw new Error(payload.error || "请求失败");
   }
   return payload;
@@ -201,7 +204,7 @@ function renderOverview(health, lastRefreshText) {
 async function refreshHealth() {
   updateConnectionStatus("muted", "连接中");
   try {
-    state.health = await apiJson("/api/console/health");
+    state.health = await apiJson("/api/console/health", {}, true);
     updateConnectionStatus(state.health.ok ? "ok" : "warning", state.health.ok ? "运行正常" : "状态异常");
     renderOverview(state.health, `刷新于 ${formatRefreshTime()}`);
   } catch (error) {
@@ -226,7 +229,7 @@ async function refreshDiagnostics() {
   }
   output.textContent = "正在生成诊断...";
   try {
-    const diagnostics = await apiJson("/api/console/diagnostics");
+    const diagnostics = await apiJson("/api/console/diagnostics", {}, true);
     output.textContent = JSON.stringify(diagnostics, null, 2);
   } catch (error) {
     output.textContent = `诊断失败：${error.message}`;
