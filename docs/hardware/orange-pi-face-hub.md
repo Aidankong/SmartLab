@@ -14,7 +14,8 @@ Orange Pi 5 Plus can host the SmartLab face node and Home Assistant together. In
 The current Orange Pi camera path uses the RK3588 CSI pipeline through GStreamer:
 
 ```sh
-CAMERA_DEVICE="gst:v4l2src device=/dev/video-camera0 io-mode=4 ! video/x-raw,format=NV12,width=1280,height=720,framerate=30/1 ! videoconvert ! video/x-raw,format=BGR ! appsink drop=true sync=false max-buffers=1"
+CAMERA_DEVICE="gst:v4l2src device=/dev/video-camera0 io-mode=4 ! video/x-raw,format=NV12,width=1280,height=720,framerate=5/1 ! videoconvert ! video/x-raw,format=BGR ! appsink drop=true sync=false max-buffers=1"
+CAMERA_FPS="5"
 CAMERA_ROTATE="270"
 ```
 
