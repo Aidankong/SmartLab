@@ -3,6 +3,7 @@
 
 import argparse
 import json
+import mimetypes
 import os
 import re
 import subprocess
@@ -11,11 +12,13 @@ import urllib.parse
 import urllib.request
 from collections.abc import Mapping
 from dataclasses import dataclass
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 
 DEFAULT_STATIC_DIR = Path(__file__).resolve().parent / "static"
 DEFAULT_ANNOUNCEMENTS_PATH = Path("/etc/smartlab/announcements.json")
+SERVICE_MAP = {"face": "smartlab-face", "web-console": "smartlab-web-console"}
 SECRET_KEY_PATTERN = r"(?:access[_-]?token|password|passwd|psk|ha[_-]token|token|authorization|secret)"
 URL_USERINFO_PATTERN = re.compile(r"(://)([^/?#\s@]+)@")
 SECRET_PATTERNS = [
@@ -288,6 +291,17 @@ def run_command(parts, timeout=10, runner=subprocess.run):
     }
 
 
+def restart_console_service(name, command_runner=run_command):
+    service = SERVICE_MAP.get(str(name))
+    if not service:
+        return {
+            "ok": False,
+            "code": "invalid_service",
+            "error": "invalid service",
+        }
+    return command_runner(["systemctl", "restart", service], timeout=30)
+
+
 def _call_fetch_json(fetcher, url, timeout=5):
     try:
         return fetcher(url, timeout=timeout)
@@ -443,6 +457,189 @@ def error_response(message, code="error", status=400):
     return json_response({"ok": False, "error": str(message), "code": str(code)}, status=status)
 
 
+def _json_payload_from_request(handler):
+    try:
+        length = int(handler.headers.get("Content-Length", "0"))
+    except ValueError as exc:
+        raise ValueError("invalid content length") from exc
+    if length <= 0:
+        return {}
+    body = handler.rfile.read(length)
+    try:
+        return json.loads(body.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise ValueError("invalid JSON body") from exc
+
+
+def _items_from_payload(payload):
+    if isinstance(payload, Mapping):
+        return payload.get("items", [])
+    return payload
+
+
+def _event_media_url(config, event_id, kind):
+    encoded_event_id = urllib.parse.quote(str(event_id), safe="")
+    return _face_url(config, f"/api/faces/events/{encoded_event_id}/{kind}")
+
+
+def make_handler(config):
+    class SmartLabConsoleHandler(BaseHTTPRequestHandler):
+        server_version = "SmartLabConsole/1.0"
+
+        def do_GET(self):
+            parsed = urllib.parse.urlparse(self.path)
+            path = parsed.path
+            query = urllib.parse.parse_qs(parsed.query)
+            try:
+                if path in {"/", "/index.html"}:
+                    self._send_static("index.html")
+                    return
+                if path in {"/static/styles.css", "/static/app.js"}:
+                    self._send_static(Path(path).name)
+                    return
+                if path == "/api/console/health":
+                    self.send_json_payload(build_health(config))
+                    return
+                if path == "/api/console/diagnostics":
+                    self.send_json_payload(build_diagnostics(config))
+                    return
+                if path == "/api/console/faces/events":
+                    self.send_json_payload(
+                        console_list_face_events(
+                            config,
+                            status=query.get("status", ["all"])[0],
+                            limit=query.get("limit", [50])[0],
+                        )
+                    )
+                    return
+                event_media = self._parse_event_media_path(path)
+                if event_media:
+                    event_id, kind = event_media
+                    body, headers = fetch_bytes(_event_media_url(config, event_id, kind), timeout=10)
+                    content_type = headers.get("Content-Type") or mimetypes.guess_type(path)[0]
+                    self.send_prepared(
+                        (
+                            200,
+                            {"Content-Type": content_type or "application/octet-stream"},
+                            body,
+                        )
+                    )
+                    return
+                if path == "/api/console/faces/people":
+                    self.send_json_payload(console_list_people(config))
+                    return
+                if path == "/api/console/announcements":
+                    self.send_json_payload(console_get_announcements(config))
+                    return
+                if path.startswith("/api/"):
+                    self.send_api_error("not found", code="not_found", status=404)
+                    return
+                self.send_api_error("not found", code="not_found", status=404)
+            except Exception as exc:
+                self.send_api_error(redact_secrets(exc), code="request_failed", status=502)
+
+        def do_POST(self):
+            parsed = urllib.parse.urlparse(self.path)
+            path = parsed.path
+            try:
+                payload = _json_payload_from_request(self)
+                if path == "/api/console/faces/annotations/preview":
+                    self.send_json_payload(
+                        console_preview_annotations(config, _items_from_payload(payload))
+                    )
+                    return
+                if path == "/api/console/faces/annotations/apply":
+                    self.send_json_payload(
+                        console_apply_annotations(config, _items_from_payload(payload))
+                    )
+                    return
+                if path == "/api/console/announcements":
+                    self.send_json_payload(console_save_announcements(config, payload))
+                    return
+                service_name = self._parse_service_restart_path(path)
+                if service_name:
+                    result = restart_console_service(service_name)
+                    status = 200 if result.get("ok") else 400
+                    self.send_json_payload(result, status=status)
+                    return
+                if path.startswith("/api/"):
+                    self.send_api_error("not found", code="not_found", status=404)
+                    return
+                self.send_api_error("not found", code="not_found", status=404)
+            except ValueError as exc:
+                self.send_api_error(exc, code="invalid_input", status=400)
+            except Exception as exc:
+                self.send_api_error(redact_secrets(exc), code="request_failed", status=502)
+
+        def send_prepared(self, prepared):
+            status, headers, body = prepared
+            if isinstance(body, str):
+                body = body.encode("utf-8")
+            body = body or b""
+            headers = dict(headers or {})
+            headers.setdefault("Content-Length", str(len(body)))
+            self.send_response(status)
+            for name, value in headers.items():
+                self.send_header(name, str(value))
+            self.end_headers()
+            if body:
+                self.wfile.write(body)
+
+        def send_json_payload(self, payload, status=200):
+            self.send_prepared(json_response(payload, status=status))
+
+        def send_api_error(self, message, code="request_failed", status=500):
+            self.send_prepared(error_response(message, code=code, status=status))
+
+        def log_message(self, format, *args):
+            return
+
+        def _send_static(self, relative_path):
+            path = config.static_dir / relative_path
+            if not path.is_file():
+                self.send_api_error("not found", code="not_found", status=404)
+                return
+            content_type = mimetypes.guess_type(str(path))[0] or "application/octet-stream"
+            self.send_prepared(
+                (
+                    200,
+                    {"Content-Type": content_type, "Content-Length": str(path.stat().st_size)},
+                    path.read_bytes(),
+                )
+            )
+
+        def _parse_event_media_path(self, path):
+            prefix = "/api/console/faces/events/"
+            if not path.startswith(prefix):
+                return None
+            tail = path[len(prefix) :]
+            for suffix in ("/thumb", "/image"):
+                if tail.endswith(suffix):
+                    raw_event_id = tail[: -len(suffix)]
+                    if raw_event_id:
+                        return urllib.parse.unquote(raw_event_id), suffix.lstrip("/")
+            return None
+
+        def _parse_service_restart_path(self, path):
+            prefix = "/api/console/services/"
+            suffix = "/restart"
+            if not path.startswith(prefix) or not path.endswith(suffix):
+                return None
+            raw_name = path[len(prefix) : -len(suffix)]
+            if not raw_name:
+                return None
+            return urllib.parse.unquote(raw_name)
+
+    return SmartLabConsoleHandler
+
+
+def run_server(config):
+    server = ThreadingHTTPServer((config.host, config.port), make_handler(config))
+    host = config.host if config.host not in {"", "0.0.0.0"} else "127.0.0.1"
+    print(f"SmartLab Web console listening on http://{host}:{server.server_port}")
+    server.serve_forever()
+
+
 def build_parser():
     config = config_from_env()
     parser = argparse.ArgumentParser(description="SmartLab Web console")
@@ -466,7 +663,7 @@ def main(argv=None):
         static_dir=Path(args.static_dir),
         announcements_path=Path(args.announcements),
     )
-    raise SystemExit(f"server scaffold ready: {config.host}:{config.port}")
+    run_server(config)
 
 
 if __name__ == "__main__":

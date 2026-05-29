@@ -1,6 +1,9 @@
 import importlib.util
+import http.client
 import json
 import os
+import tempfile
+import threading
 import unittest
 from collections.abc import Mapping
 from pathlib import Path
@@ -499,3 +502,92 @@ class SmartLabWebConsoleScaffoldTests(unittest.TestCase):
             calls[0][2],
             {"items": [{"event_id": "evt1", "action": "keep_unknown"}]},
         )
+
+    def test_service_restart_rejects_unknown_service(self):
+        result = self.mod.restart_console_service(
+            "unknown", command_runner=lambda *_a, **_k: {"ok": True}
+        )
+
+        self.assertFalse(result["ok"])
+        self.assertEqual(result["code"], "invalid_service")
+
+    def test_service_restart_maps_face_to_systemctl(self):
+        calls = []
+
+        def fake_command(parts, **kwargs):
+            calls.append(list(parts))
+            return {"ok": True, "code": "ok", "stdout": "", "stderr": ""}
+
+        result = self.mod.restart_console_service("face", command_runner=fake_command)
+
+        self.assertTrue(result["ok"])
+        self.assertEqual(calls, [["systemctl", "restart", "smartlab-face"]])
+
+    def test_handler_routes_health_as_json(self):
+        with tempfile.TemporaryDirectory() as static_dir:
+            Path(static_dir, "index.html").write_text("<!doctype html>", encoding="utf-8")
+            config = self.mod.ConsoleConfig(
+                host="127.0.0.1",
+                port=0,
+                static_dir=Path(static_dir),
+            )
+            original_build_health = self.mod.build_health
+            self.mod.build_health = lambda _config: {"ok": True, "source": "test"}
+            try:
+                response = self._request_from_handler(config, "GET", "/api/console/health")
+            finally:
+                self.mod.build_health = original_build_health
+
+        self.assertEqual(response["status"], 200)
+        self.assertEqual(response["content_type"], "application/json; charset=utf-8")
+        self.assertEqual(json.loads(response["body"].decode("utf-8")), {"ok": True, "source": "test"})
+
+    def test_handler_static_missing_file_returns_json_404(self):
+        with tempfile.TemporaryDirectory() as static_dir:
+            config = self.mod.ConsoleConfig(
+                host="127.0.0.1",
+                port=0,
+                static_dir=Path(static_dir),
+            )
+            response = self._request_from_handler(config, "GET", "/static/missing.js")
+
+        self.assertEqual(response["status"], 404)
+        self.assertEqual(response["content_type"], "application/json; charset=utf-8")
+        self.assertEqual(json.loads(response["body"].decode("utf-8"))["code"], "not_found")
+
+    def test_handler_serves_static_stylesheet_from_static_dir(self):
+        with tempfile.TemporaryDirectory() as static_dir:
+            Path(static_dir, "styles.css").write_text("body { color: #111; }", encoding="utf-8")
+            config = self.mod.ConsoleConfig(
+                host="127.0.0.1",
+                port=0,
+                static_dir=Path(static_dir),
+            )
+            response = self._request_from_handler(config, "GET", "/static/styles.css")
+
+        self.assertEqual(response["status"], 200)
+        self.assertEqual(response["content_type"], "text/css")
+        self.assertEqual(response["body"], b"body { color: #111; }")
+
+    def _request_from_handler(self, config, method, path, body=None):
+        server = self.mod.ThreadingHTTPServer(
+            ("127.0.0.1", 0), self.mod.make_handler(config)
+        )
+        thread = threading.Thread(target=server.serve_forever)
+        thread.daemon = True
+        thread.start()
+        try:
+            connection = http.client.HTTPConnection(*server.server_address, timeout=5)
+            connection.request(method, path, body=body)
+            response = connection.getresponse()
+            body_bytes = response.read()
+            return {
+                "status": response.status,
+                "content_type": response.getheader("Content-Type"),
+                "body": body_bytes,
+            }
+        finally:
+            connection.close()
+            server.shutdown()
+            server.server_close()
+            thread.join(timeout=5)
