@@ -45,6 +45,28 @@ class SmartLabWebConsoleScaffoldTests(unittest.TestCase):
     def setUp(self):
         self.mod = load_module()
 
+    def test_static_shell_contains_required_sections(self):
+        static_dir = MODULE_PATH.parents[0] / "static"
+        html = (static_dir / "index.html").read_text(encoding="utf-8")
+
+        self.assertIn("SmartLab 控制台", html)
+        for section_id in (
+            "overview",
+            "faces",
+            "announcements",
+            "device",
+            "diagnostics",
+        ):
+            self.assertIn(f'id="{section_id}"', html)
+
+    def test_css_uses_non_marketing_operational_layout(self):
+        static_dir = MODULE_PATH.parents[0] / "static"
+        css = (static_dir / "styles.css").read_text(encoding="utf-8")
+
+        self.assertIn(".status-bar", css)
+        self.assertIn(".data-table", css)
+        self.assertNotIn("hero", css.lower())
+
     def test_json_response_bytes_are_utf8_single_object(self):
         status, headers, body = self.mod.json_response({"ok": True, "message": "欢迎回来"})
 

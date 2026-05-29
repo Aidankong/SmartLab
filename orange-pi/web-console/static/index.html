@@ -1,0 +1,173 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>SmartLab 控制台</title>
+  <link rel="stylesheet" href="/static/styles.css">
+  <script src="/static/app.js" defer></script>
+</head>
+<body>
+  <header class="status-bar">
+    <div class="brand-block">
+      <span class="brand-mark">SL</span>
+      <div>
+        <h1>SmartLab 控制台</h1>
+        <p>Orange Pi 设备与人脸识别维护面板</p>
+      </div>
+    </div>
+    <div class="status-cluster">
+      <span id="connectionStatus" class="badge badge-muted">等待连接</span>
+      <span id="lastRefresh" class="refresh-time">尚未刷新</span>
+    </div>
+  </header>
+
+  <nav class="nav-tabs" aria-label="SmartLab 控制台导航">
+    <button type="button" class="active" data-tab="overview">总览</button>
+    <button type="button" data-tab="faces">人脸事件</button>
+    <button type="button" data-tab="announcements">播报设置</button>
+    <button type="button" data-tab="device">设备维护</button>
+    <button type="button" data-tab="diagnostics">诊断日志</button>
+  </nav>
+
+  <main>
+    <section id="overview" class="page active" aria-labelledby="overviewTitle">
+      <div class="section-heading">
+        <h2 id="overviewTitle">运行总览</h2>
+        <span class="badge badge-info">本机维护</span>
+      </div>
+      <div class="grid overview-grid">
+        <article class="panel">
+          <h3>服务状态</h3>
+          <dl class="metric-list">
+            <div>
+              <dt>人脸 API</dt>
+              <dd id="faceStatus">待检测</dd>
+            </div>
+            <div>
+              <dt>Home Assistant</dt>
+              <dd id="haStatus">待检测</dd>
+            </div>
+          </dl>
+        </article>
+        <article class="panel">
+          <h3>识别队列</h3>
+          <dl class="metric-list">
+            <div>
+              <dt>已知人员</dt>
+              <dd id="knownPeople">0</dd>
+            </div>
+            <div>
+              <dt>待处理事件</dt>
+              <dd id="pendingEvents">0</dd>
+            </div>
+          </dl>
+        </article>
+        <article class="panel">
+          <h3>设备信息</h3>
+          <dl class="metric-list">
+            <div>
+              <dt>IP 地址</dt>
+              <dd id="deviceIp">未知</dd>
+            </div>
+            <div>
+              <dt>运行时间</dt>
+              <dd id="deviceUptime">未知</dd>
+            </div>
+          </dl>
+        </article>
+      </div>
+    </section>
+
+    <section id="faces" class="page" aria-labelledby="facesTitle">
+      <div class="section-heading">
+        <h2 id="facesTitle">人脸事件</h2>
+        <span class="badge badge-muted">待加载</span>
+      </div>
+      <div class="panel">
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th>时间</th>
+              <th>状态</th>
+              <th>人员</th>
+              <th>操作</th>
+            </tr>
+          </thead>
+          <tbody id="faceEventRows">
+            <tr>
+              <td colspan="4" class="empty-state">暂无事件数据</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <section id="announcements" class="page" aria-labelledby="announcementsTitle">
+      <div class="section-heading">
+        <h2 id="announcementsTitle">播报设置</h2>
+        <span class="badge badge-muted">未保存</span>
+      </div>
+      <div class="grid">
+        <article class="panel">
+          <h3>默认欢迎语</h3>
+          <label class="field-label" for="knownAnnouncement">已识别人员</label>
+          <textarea id="knownAnnouncement" rows="4" placeholder="欢迎回来"></textarea>
+        </article>
+        <article class="panel">
+          <h3>陌生人提示</h3>
+          <label class="field-label" for="strangerAnnouncement">未识别人员</label>
+          <textarea id="strangerAnnouncement" rows="4" placeholder="检测到陌生人"></textarea>
+        </article>
+      </div>
+    </section>
+
+    <section id="device" class="page" aria-labelledby="deviceTitle">
+      <div class="section-heading">
+        <h2 id="deviceTitle">设备维护</h2>
+        <span class="badge badge-warning">谨慎操作</span>
+      </div>
+      <div class="grid">
+        <article class="panel">
+          <h3>服务控制</h3>
+          <div class="button-row">
+            <button type="button" class="command-button">重启人脸服务</button>
+            <button type="button" class="command-button">重启控制台</button>
+          </div>
+        </article>
+        <article class="panel">
+          <h3>维护队列</h3>
+          <p class="empty-state">暂无待执行维护任务</p>
+        </article>
+      </div>
+    </section>
+
+    <section id="diagnostics" class="page" aria-labelledby="diagnosticsTitle">
+      <div class="section-heading">
+        <h2 id="diagnosticsTitle">诊断日志</h2>
+        <span class="badge badge-muted">待采集</span>
+      </div>
+      <div class="panel">
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th>项目</th>
+              <th>状态</th>
+              <th>摘要</th>
+            </tr>
+          </thead>
+          <tbody id="diagnosticRows">
+            <tr>
+              <td colspan="3" class="empty-state">暂无诊断结果</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+  </main>
+
+  <template id="loadingTemplate">
+    <div class="loading-row" role="status">正在加载...</div>
+  </template>
+</body>
+</html>
