@@ -1,17 +1,36 @@
 import importlib.util
 import json
+import os
 import unittest
 from pathlib import Path
 
 
 MODULE_PATH = Path(__file__).resolve().parents[1] / "smartlab_web_console.py"
+SMARTLAB_ENV_KEYS = (
+    "SMARTLAB_CONSOLE_HOST",
+    "SMARTLAB_CONSOLE_PORT",
+    "SMARTLAB_FACE_API",
+    "SMARTLAB_HA_BASE",
+)
 
 
-def load_module():
-    spec = importlib.util.spec_from_file_location("smartlab_web_console", MODULE_PATH)
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
+def load_module(environ=None):
+    original = {key: os.environ.get(key) for key in SMARTLAB_ENV_KEYS}
+    try:
+        for key in SMARTLAB_ENV_KEYS:
+            os.environ.pop(key, None)
+        if environ:
+            os.environ.update(environ)
+        spec = importlib.util.spec_from_file_location("smartlab_web_console", MODULE_PATH)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        return module
+    finally:
+        for key, value in original.items():
+            if value is None:
+                os.environ.pop(key, None)
+            else:
+                os.environ[key] = value
 
 
 class SmartLabWebConsoleScaffoldTests(unittest.TestCase):
@@ -50,3 +69,25 @@ class SmartLabWebConsoleScaffoldTests(unittest.TestCase):
         self.assertEqual(config.ha_base, "http://127.0.0.1:8123")
         self.assertEqual(config.static_dir, self.mod.DEFAULT_STATIC_DIR)
         self.assertEqual(config.announcements_path, self.mod.DEFAULT_ANNOUNCEMENTS_PATH)
+
+    def test_config_from_env_applies_overrides(self):
+        config = self.mod.config_from_env(
+            {
+                "SMARTLAB_CONSOLE_HOST": "127.0.0.1",
+                "SMARTLAB_CONSOLE_PORT": "9090",
+                "SMARTLAB_FACE_API": "http://face.local:5000/",
+                "SMARTLAB_HA_BASE": "http://ha.local:8123/",
+            }
+        )
+
+        self.assertEqual(config.host, "127.0.0.1")
+        self.assertEqual(config.port, 9090)
+        self.assertEqual(config.face_api_base, "http://face.local:5000")
+        self.assertEqual(config.ha_base, "http://ha.local:8123")
+
+    def test_invalid_env_port_does_not_break_import_and_falls_back(self):
+        mod = load_module({"SMARTLAB_CONSOLE_PORT": "not-a-number"})
+
+        config = mod.config_from_env({"SMARTLAB_CONSOLE_PORT": "not-a-number"})
+
+        self.assertEqual(config.port, 8080)
