@@ -9,6 +9,7 @@ import subprocess
 import urllib.error
 import urllib.parse
 import urllib.request
+from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -156,11 +157,22 @@ def console_list_people(config, fetcher=fetch_json):
     return fetcher(_face_url(config, "/api/faces/people"), timeout=6)
 
 
+def _normalize_annotation_items(items):
+    if not isinstance(items, (list, tuple)):
+        raise ValueError("annotation items must be a list or tuple of mappings")
+    normalized = []
+    for index, item in enumerate(items):
+        if not isinstance(item, Mapping):
+            raise ValueError(f"annotation item {index} must be a mapping")
+        normalized.append(dict(item))
+    return normalized
+
+
 def console_preview_annotations(config, items, fetcher=fetch_json):
     return fetcher(
         _face_url(config, "/api/faces/annotations/preview"),
         method="POST",
-        payload={"items": list(items)},
+        payload={"items": _normalize_annotation_items(items)},
         timeout=10,
     )
 
@@ -169,7 +181,7 @@ def console_apply_annotations(config, items, fetcher=fetch_json):
     return fetcher(
         _face_url(config, "/api/faces/annotations/apply"),
         method="POST",
-        payload={"items": list(items)},
+        payload={"items": _normalize_annotation_items(items)},
         timeout=20,
     )
 

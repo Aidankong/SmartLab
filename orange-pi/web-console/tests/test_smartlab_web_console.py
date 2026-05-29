@@ -2,6 +2,7 @@ import importlib.util
 import json
 import os
 import unittest
+from collections.abc import Mapping
 from pathlib import Path
 
 
@@ -391,3 +392,79 @@ class SmartLabWebConsoleScaffoldTests(unittest.TestCase):
         self.assertFalse(result["ok"])
         self.assertEqual(calls[0][0], "http://face.local:5000/api/faces/annotations/apply")
         self.assertEqual(calls[0][1], "POST")
+        self.assertEqual(
+            calls[0][2],
+            {"items": [{"event_id": "evt1", "action": "keep_unknown"}]},
+        )
+
+    def test_face_proxy_preview_annotations_posts_expected_payload(self):
+        calls = []
+        config = self.mod.ConsoleConfig(face_api_base="http://face.local:5000")
+
+        def fake_fetch(url, method="GET", payload=None, **kwargs):
+            calls.append((url, method, payload))
+            return {"ok": True, "items": [{"event_id": "evt1", "action": "keep_unknown"}]}
+
+        result = self.mod.console_preview_annotations(
+            config,
+            [{"event_id": "evt1", "action": "keep_unknown"}],
+            fetcher=fake_fetch,
+        )
+
+        self.assertTrue(result["ok"])
+        self.assertEqual(calls[0][0], "http://face.local:5000/api/faces/annotations/preview")
+        self.assertEqual(calls[0][1], "POST")
+        self.assertEqual(
+            calls[0][2],
+            {"items": [{"event_id": "evt1", "action": "keep_unknown"}]},
+        )
+
+    def test_face_proxy_annotation_items_reject_invalid_inputs(self):
+        config = self.mod.ConsoleConfig(face_api_base="http://face.local:5000")
+        invalid_items = [
+            {"event_id": "evt1", "action": "keep_unknown"},
+            "evt1",
+            None,
+            [object()],
+        ]
+
+        def fake_fetch(*args, **kwargs):
+            raise AssertionError("invalid annotation items should not be posted")
+
+        for items in invalid_items:
+            with self.subTest(items=repr(items)):
+                with self.assertRaises(ValueError):
+                    self.mod.console_apply_annotations(
+                        config, items, fetcher=fake_fetch
+                    )
+                with self.assertRaises(ValueError):
+                    self.mod.console_preview_annotations(
+                        config, items, fetcher=fake_fetch
+                    )
+
+    def test_face_proxy_annotation_items_accept_mapping_elements(self):
+        class AnnotationItem(Mapping):
+            def __iter__(self):
+                return iter(("event_id", "action"))
+
+            def __len__(self):
+                return 2
+
+            def __getitem__(self, key):
+                return {"event_id": "evt1", "action": "keep_unknown"}[key]
+
+        calls = []
+        config = self.mod.ConsoleConfig(face_api_base="http://face.local:5000")
+
+        def fake_fetch(url, method="GET", payload=None, **kwargs):
+            calls.append((url, method, payload))
+            return {"ok": True}
+
+        self.mod.console_preview_annotations(
+            config, (AnnotationItem(),), fetcher=fake_fetch
+        )
+
+        self.assertEqual(
+            calls[0][2],
+            {"items": [{"event_id": "evt1", "action": "keep_unknown"}]},
+        )
