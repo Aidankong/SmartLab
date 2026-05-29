@@ -16,13 +16,22 @@ async function apiJson(path, options = {}) {
     ...(options.headers || {}),
   };
   const response = await fetch(path, { ...options, headers });
-  const payload = await response.json();
+  const bodyText = await response.text();
+  let payload = null;
+
+  if (bodyText) {
+    try {
+      payload = JSON.parse(bodyText);
+    } catch (_error) {
+      payload = null;
+    }
+  }
 
   if (!response.ok) {
-    throw new Error(payload.error || `Request failed with status ${response.status}`);
+    throw new Error(payload?.error || `请求失败: HTTP ${response.status}`);
   }
   if (payload && payload.ok === false) {
-    throw new Error(payload.error || "Request failed");
+    throw new Error(payload.error || "请求失败");
   }
   return payload;
 }
@@ -54,10 +63,15 @@ function updateConnectionStatus(kind, text) {
 function setActiveTab(tab) {
   state.activeTab = tab;
   qsa(".nav-tabs [data-tab]").forEach((button) => {
-    button.classList.toggle("active", button.dataset.tab === tab);
+    const isActive = button.dataset.tab === tab;
+    button.classList.toggle("active", isActive);
+    button.setAttribute("aria-selected", String(isActive));
+    button.tabIndex = isActive ? 0 : -1;
   });
   qsa(".page").forEach((page) => {
-    page.classList.toggle("active", page.id === tab);
+    const isActive = page.id === tab;
+    page.classList.toggle("active", isActive);
+    page.hidden = !isActive;
   });
 }
 

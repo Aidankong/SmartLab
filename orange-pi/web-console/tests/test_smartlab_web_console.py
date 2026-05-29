@@ -67,6 +67,56 @@ class SmartLabWebConsoleScaffoldTests(unittest.TestCase):
         self.assertIn(".data-table", css)
         self.assertNotIn("hero", css.lower())
 
+    def test_static_shell_exposes_accessible_tab_semantics(self):
+        static_dir = MODULE_PATH.parents[0] / "static"
+        html = (static_dir / "index.html").read_text(encoding="utf-8")
+
+        self.assertIn('role="tablist"', html)
+        for section_id in (
+            "overview",
+            "faces",
+            "announcements",
+            "device",
+            "diagnostics",
+        ):
+            tab_id = f"{section_id}Tab"
+            self.assertIn(f'id="{tab_id}"', html)
+            self.assertIn('role="tab"', html)
+            self.assertIn(f'aria-controls="{section_id}"', html)
+            self.assertIn(f'id="{section_id}"', html)
+            self.assertIn('role="tabpanel"', html)
+            self.assertIn(f'aria-labelledby="{tab_id}"', html)
+        self.assertIn('data-tab="overview" aria-selected="true"', html)
+        self.assertIn('data-tab="faces" aria-selected="false"', html)
+        self.assertIn('id="faces" class="page" role="tabpanel"', html)
+        self.assertIn("hidden", html)
+
+    def test_connection_status_is_announced_to_assistive_technology(self):
+        static_dir = MODULE_PATH.parents[0] / "static"
+        html = (static_dir / "index.html").read_text(encoding="utf-8")
+
+        self.assertIn(
+            'id="connectionStatus" class="badge badge-muted" role="status"',
+            html,
+        )
+
+    def test_app_tabs_update_aria_and_hidden_state(self):
+        static_dir = MODULE_PATH.parents[0] / "static"
+        js = (static_dir / "app.js").read_text(encoding="utf-8")
+
+        self.assertIn('button.setAttribute("aria-selected"', js)
+        self.assertIn("page.hidden =", js)
+
+    def test_app_json_errors_use_http_status_when_payload_is_not_json(self):
+        static_dir = MODULE_PATH.parents[0] / "static"
+        js = (static_dir / "app.js").read_text(encoding="utf-8")
+
+        self.assertIn("await response.text()", js)
+        self.assertIn("JSON.parse", js)
+        self.assertIn("请求失败: HTTP", js)
+        self.assertIn("payload.error", js)
+        self.assertNotIn("await response.json()", js)
+
     def test_json_response_bytes_are_utf8_single_object(self):
         status, headers, body = self.mod.json_response({"ok": True, "message": "欢迎回来"})
 

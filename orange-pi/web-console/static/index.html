@@ -17,21 +17,21 @@
       </div>
     </div>
     <div class="status-cluster">
-      <span id="connectionStatus" class="badge badge-muted">等待连接</span>
+      <span id="connectionStatus" class="badge badge-muted" role="status">等待连接</span>
       <span id="lastRefresh" class="refresh-time">尚未刷新</span>
     </div>
   </header>
 
-  <nav class="nav-tabs" aria-label="SmartLab 控制台导航">
-    <button type="button" class="active" data-tab="overview">总览</button>
-    <button type="button" data-tab="faces">人脸事件</button>
-    <button type="button" data-tab="announcements">播报设置</button>
-    <button type="button" data-tab="device">设备维护</button>
-    <button type="button" data-tab="diagnostics">诊断日志</button>
+  <nav class="nav-tabs" role="tablist" aria-label="SmartLab 控制台导航">
+    <button id="overviewTab" type="button" class="active" data-tab="overview" aria-selected="true" aria-controls="overview" role="tab">总览</button>
+    <button id="facesTab" type="button" data-tab="faces" aria-selected="false" aria-controls="faces" role="tab">人脸事件</button>
+    <button id="announcementsTab" type="button" data-tab="announcements" aria-selected="false" aria-controls="announcements" role="tab">播报设置</button>
+    <button id="deviceTab" type="button" data-tab="device" aria-selected="false" aria-controls="device" role="tab">设备维护</button>
+    <button id="diagnosticsTab" type="button" data-tab="diagnostics" aria-selected="false" aria-controls="diagnostics" role="tab">诊断日志</button>
   </nav>
 
   <main>
-    <section id="overview" class="page active" aria-labelledby="overviewTitle">
+    <section id="overview" class="page active" role="tabpanel" aria-labelledby="overviewTab">
       <div class="section-heading">
         <h2 id="overviewTitle">运行总览</h2>
         <span class="badge badge-info">本机维护</span>
@@ -79,7 +79,7 @@
       </div>
     </section>
 
-    <section id="faces" class="page" aria-labelledby="facesTitle">
+    <section id="faces" class="page" role="tabpanel" aria-labelledby="facesTab" hidden>
       <div class="section-heading">
         <h2 id="facesTitle">人脸事件</h2>
         <span class="badge badge-muted">待加载</span>
@@ -103,7 +103,7 @@
       </div>
     </section>
 
-    <section id="announcements" class="page" aria-labelledby="announcementsTitle">
+    <section id="announcements" class="page" role="tabpanel" aria-labelledby="announcementsTab" hidden>
       <div class="section-heading">
         <h2 id="announcementsTitle">播报设置</h2>
         <span class="badge badge-muted">未保存</span>
@@ -122,7 +122,7 @@
       </div>
     </section>
 
-    <section id="device" class="page" aria-labelledby="deviceTitle">
+    <section id="device" class="page" role="tabpanel" aria-labelledby="deviceTab" hidden>
       <div class="section-heading">
         <h2 id="deviceTitle">设备维护</h2>
         <span class="badge badge-warning">谨慎操作</span>
@@ -142,7 +142,7 @@
       </div>
     </section>
 
-    <section id="diagnostics" class="page" aria-labelledby="diagnosticsTitle">
+    <section id="diagnostics" class="page" role="tabpanel" aria-labelledby="diagnosticsTab" hidden>
       <div class="section-heading">
         <h2 id="diagnosticsTitle">诊断日志</h2>
         <span class="badge badge-muted">待采集</span>
