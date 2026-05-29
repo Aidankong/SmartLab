@@ -632,13 +632,59 @@ class CameraReader:
             self._cap = None
 
 
-def encode_jpeg(image, quality=85):
+def format_timestamp_label(timestamp=None):
+    value = timestamp or datetime.now().isoformat(timespec="seconds")
+    return str(value).replace("T", " ")[:19]
+
+
+def overlay_timestamp(image, timestamp=None):
+    if cv2 is None:
+        return image
+    output = image.copy()
+    height, width = output.shape[:2]
+    text = format_timestamp_label(timestamp)
+    font = cv2.FONT_HERSHEY_SIMPLEX
+    scale = max(0.45, min(width, height) / 900.0)
+    thickness = max(1, int(round(scale * 2)))
+    (text_width, text_height), baseline = cv2.getTextSize(text, font, scale, thickness)
+    margin = max(8, int(round(min(width, height) * 0.02)))
+    max_text_width = max(1, width - 2 * margin)
+    if text_width > max_text_width:
+        scale = max(0.18, scale * (max_text_width / float(text_width)))
+        thickness = max(1, int(round(scale * 2)))
+        (text_width, text_height), baseline = cv2.getTextSize(text, font, scale, thickness)
+    x = margin
+    y = height - margin
+    cv2.rectangle(
+        output,
+        (x - margin // 2, y - text_height - baseline - margin // 2),
+        (x + text_width + margin // 2, y + baseline + margin // 2),
+        (0, 0, 0),
+        -1,
+    )
+    cv2.putText(output, text, (x, y), font, scale, (255, 255, 255), thickness, cv2.LINE_AA)
+    return output
+
+
+def encode_jpeg(image, quality=85, timestamp=None):
     if cv2 is None:
         raise RuntimeError("OpenCV is not available")
+    if timestamp is not None:
+        image = overlay_timestamp(image, timestamp)
     ok, encoded = cv2.imencode(".jpg", image, [cv2.IMWRITE_JPEG_QUALITY, int(quality)])
     if not ok:
         raise RuntimeError("Failed to encode JPEG")
     return encoded.tobytes()
+
+
+def timestamp_jpeg_bytes(image_bytes, timestamp=None, quality=85):
+    if cv2 is None or timestamp is None:
+        return image_bytes
+    data = np.frombuffer(image_bytes, np.uint8)
+    image = cv2.imdecode(data, cv2.IMREAD_COLOR)
+    if image is None:
+        return image_bytes
+    return encode_jpeg(image, quality=quality, timestamp=timestamp)
 
 
 def decode_image(image_bytes):
@@ -1099,12 +1145,12 @@ def make_handler(camera, detector, recognizer, store, data_dir):
         def send_error_json(self, status, message):
             self.send_json({"error": message}, status=status)
 
-        def send_file(self, path, content_type):
+        def send_file(self, path, content_type, timestamp=None):
             file_path = Path(path)
             if not path or not file_path.exists():
                 self.send_error_json(404, "image not found")
                 return
-            body = file_path.read_bytes()
+            body = timestamp_jpeg_bytes(file_path.read_bytes(), timestamp)
             self.send_response(200)
             self.send_header("Content-Type", content_type)
             self.send_header("Content-Length", str(len(body)))
@@ -1178,13 +1224,13 @@ def make_handler(camera, detector, recognizer, store, data_dir):
                 image_kind = match.group(2)
                 event = event_store.get_event(event_id)
                 path_key = "thumb_path" if image_kind == "thumb" else "crop_path"
-                self.send_file(event.get(path_key, "") if event else "", "image/jpeg")
+                self.send_file(event.get(path_key, "") if event else "", "image/jpeg", timestamp=event.get("timestamp") if event else None)
                 return
 
             if parsed.path == "/api/snapshot":
                 try:
                     frame = camera.read()
-                    body = encode_jpeg(frame)
+                    body = encode_jpeg(frame, timestamp=datetime.now().isoformat(timespec="seconds"))
                 except Exception as exc:  # noqa: BLE001 - HTTP boundary should return JSON.
                     self.send_error_json(500, str(exc))
                     return

@@ -183,6 +183,35 @@ class FakeCv2ForDetectorInit(FakeCv2ForDetectorFallback):
         return FakeCascade()
 
 
+class FakeCv2ForTimestamp:
+    IMWRITE_JPEG_QUALITY = 1
+    IMREAD_COLOR = 2
+    FONT_HERSHEY_SIMPLEX = 2
+    LINE_AA = 3
+
+    def __init__(self):
+        self.rectangles = []
+        self.texts = []
+        self.encoded = []
+        self.decoded_image = np.zeros((120, 240, 3), dtype=np.uint8)
+
+    def getTextSize(self, text, font, scale, thickness):
+        return (max(1, int(len(text) * 18 * scale)), max(1, int(28 * scale))), max(1, int(6 * scale))
+
+    def rectangle(self, image, pt1, pt2, color, thickness):
+        self.rectangles.append((pt1, pt2, color, thickness))
+
+    def putText(self, image, text, org, font, scale, color, thickness, line_type):
+        self.texts.append((text, org, font, scale, color, thickness, line_type))
+
+    def imdecode(self, data, flags):
+        return self.decoded_image.copy()
+
+    def imencode(self, ext, image, params):
+        self.encoded.append((ext, image.copy(), params))
+        return True, np.array([1, 2, 3], dtype=np.uint8)
+
+
 class FaceHttpServer:
     def __init__(self, node, store, data_dir):
         handler = node.make_handler(FakeCamera(), FakeDetector(), FakeRecognizer(), store, data_dir)
@@ -486,6 +515,67 @@ class SmartLabFaceNodeTests(unittest.TestCase):
 
         self.assertEqual(frame.shape, (10, 10, 3))
         self.assertEqual(fake_cv2.rotate_calls, [((10, 10, 3), fake_cv2.ROTATE_90_CLOCKWISE)])
+
+    def test_encode_jpeg_can_overlay_timestamp_without_mutating_source_image(self):
+        node = load_module()
+        fake_cv2 = FakeCv2ForTimestamp()
+        image = np.zeros((120, 240, 3), dtype=np.uint8)
+        original = image.copy()
+        original_cv2 = node.cv2
+        node.cv2 = fake_cv2
+        try:
+            body = node.encode_jpeg(image, timestamp="2026-05-29T14:32:15")
+        finally:
+            node.cv2 = original_cv2
+
+        self.assertEqual(body, b"\x01\x02\x03")
+        self.assertEqual(fake_cv2.texts[0][0], "2026-05-29 14:32:15")
+        self.assertTrue(fake_cv2.rectangles)
+        np.testing.assert_array_equal(image, original)
+
+    def test_timestamp_overlay_fits_small_thumbnail_width(self):
+        node = load_module()
+        fake_cv2 = FakeCv2ForTimestamp()
+        original_cv2 = node.cv2
+        node.cv2 = fake_cv2
+        try:
+            node.encode_jpeg(np.zeros((160, 160, 3), dtype=np.uint8), timestamp="2026-05-29T14:32:15")
+        finally:
+            node.cv2 = original_cv2
+
+        _pt1, pt2, _color, _thickness = fake_cv2.rectangles[0]
+        self.assertLessEqual(pt2[0], 160)
+
+    def test_timestamp_jpeg_bytes_overlays_event_timestamp(self):
+        node = load_module()
+        fake_cv2 = FakeCv2ForTimestamp()
+        original_cv2 = node.cv2
+        node.cv2 = fake_cv2
+        try:
+            body = node.timestamp_jpeg_bytes(b"raw-jpeg", "2026-05-29T14:32:15")
+        finally:
+            node.cv2 = original_cv2
+
+        self.assertEqual(body, b"\x01\x02\x03")
+        self.assertEqual(fake_cv2.texts[0][0], "2026-05-29 14:32:15")
+
+    def test_snapshot_route_overlays_timestamp(self):
+        node = load_module()
+        fake_cv2 = FakeCv2ForTimestamp()
+        original_cv2 = node.cv2
+        node.cv2 = fake_cv2
+        try:
+            with tempfile.TemporaryDirectory() as tmp:
+                data_dir = Path(tmp)
+                store = node.FaceStore(data_dir, threshold=0.75)
+                with FaceHttpServer(node, store, data_dir) as base_url:
+                    with urllib.request.urlopen(f"{base_url}/api/snapshot", timeout=5) as response:
+                        body = response.read()
+        finally:
+            node.cv2 = original_cv2
+
+        self.assertEqual(body, b"\x01\x02\x03")
+        self.assertEqual(len(fake_cv2.texts[0][0]), 19)
 
     def test_yunet_detector_resizes_to_fixed_input_and_scales_faces_back(self):
         node = load_module()

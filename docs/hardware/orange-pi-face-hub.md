@@ -24,6 +24,8 @@ Check the camera with:
 curl -o /tmp/smartlab-snapshot.jpg http://127.0.0.1:5000/api/snapshot
 ```
 
+`/api/snapshot` and face event `thumb`/`image` responses include a visual timestamp overlay. The stored crop/thumb files and embeddings remain clean so manual labeling does not train on timestamp text.
+
 ## Service Checks
 
 ```sh
