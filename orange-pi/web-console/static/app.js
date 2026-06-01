@@ -535,6 +535,20 @@ function annotationItemKey(item) {
   return [item.event_id, item.action, item.person || ""].map((part) => String(part ?? "")).join("\u001f");
 }
 
+function mergeWithLateQueuedItems(submittedItems, retainedItems = submittedItems) {
+  const submittedKeys = new Set(submittedItems.map(annotationItemKey));
+  const mergedItems = retainedItems.slice();
+  const mergedKeys = new Set(mergedItems.map(annotationItemKey));
+  state.queue.forEach((item) => {
+    const key = annotationItemKey(item);
+    if (!submittedKeys.has(key) && !mergedKeys.has(key)) {
+      mergedItems.push(item);
+      mergedKeys.add(key);
+    }
+  });
+  return mergedItems;
+}
+
 async function applyQueue() {
   if (state.applyingQueue) {
     return;
@@ -544,7 +558,6 @@ async function applyQueue() {
     return;
   }
   const items = state.queue.slice();
-  const submittedKeys = new Set(items.map(annotationItemKey));
   let queueMessage = "";
   setApplyQueueBusy(true);
   try {
@@ -581,21 +594,13 @@ async function applyQueue() {
         queueMessage = `同步失败：${failedMessages.join("；")}`;
       }
     }
-    const queuedKeys = new Set(failedItems.map(annotationItemKey));
-    state.queue.forEach((item) => {
-      const key = annotationItemKey(item);
-      if (!submittedKeys.has(key) && !queuedKeys.has(key)) {
-        failedItems.push(item);
-        queuedKeys.add(key);
-      }
-    });
-    state.queue = failedItems;
+    state.queue = mergeWithLateQueuedItems(items, failedItems);
     await refreshFaces();
     if (queueMessage) {
       renderQueue(queueMessage);
     }
   } catch (error) {
-    state.queue = items;
+    state.queue = mergeWithLateQueuedItems(items);
     renderQueue(`同步失败：${error.message}`);
   } finally {
     setApplyQueueBusy(false);

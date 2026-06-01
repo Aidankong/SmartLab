@@ -1047,6 +1047,101 @@ vm.runInContext(fs.readFileSync({json.dumps(str(app_js))}, "utf8"), context);
         self.assertFalse(payload["disabledAfter"])
         self.assertIsNone(payload.get("ariaBusyAfter"))
 
+    def test_console_js_apply_keeps_late_queue_item_after_network_failure(self):
+        app_js = MODULE_PATH.parents[0] / "static" / "app.js"
+        script = f"""
+const fs = require("fs");
+const vm = require("vm");
+
+class Element {{
+  constructor(selector) {{
+    this.selector = selector;
+    this.textContent = "";
+    this.innerHTML = "";
+    this.className = "";
+    this.value = "";
+    this.disabled = false;
+    this.dataset = {{}};
+    this.attributes = {{}};
+    this.classList = {{ contains: () => true, toggle() {{}}, remove() {{}}, add() {{}} }};
+  }}
+  addEventListener() {{}}
+  setAttribute(name, value) {{ this.attributes[name] = String(value); }}
+  getAttribute(name) {{ return this.attributes[name]; }}
+  removeAttribute(name) {{ delete this.attributes[name]; }}
+  focus() {{}}
+}}
+
+const elements = new Map();
+function element(selector) {{
+  if (!elements.has(selector)) {{
+    elements.set(selector, new Element(selector));
+  }}
+  return elements.get(selector);
+}}
+
+let releaseApply;
+const applyReleased = new Promise((resolve) => {{ releaseApply = resolve; }});
+const context = {{
+  console,
+  Date,
+  JSON,
+  encodeURIComponent,
+  fetch: async (path) => {{
+    if (path === "/api/console/faces/annotations/apply") {{
+      await applyReleased;
+      throw new Error("network down");
+    }}
+    throw new Error(`unexpected path ${{path}}`);
+  }},
+  document: {{
+    querySelector: element,
+    querySelectorAll: () => [],
+    addEventListener: () => {{}}
+  }}
+}};
+
+vm.createContext(context);
+vm.runInContext(fs.readFileSync({json.dumps(str(app_js))}, "utf8"), context);
+
+(async () => {{
+  vm.runInContext('state.queue = [{{ event_id: "evt1", action: "keep_unknown" }}]', context);
+  const apply = context.applyQueue();
+  vm.runInContext('state.queue.push({{ event_id: "late", action: "delete_event" }})', context);
+  releaseApply();
+  await apply;
+  process.stdout.write(JSON.stringify({{
+    queue: vm.runInContext("state.queue", context),
+    queueHtml: element("#annotationQueue").innerHTML,
+    queueText: element("#annotationQueue").textContent,
+    disabledAfter: element("#applyQueue").disabled,
+    ariaBusyAfter: element("#applyQueue").getAttribute("aria-busy")
+  }}));
+}})().catch((error) => {{
+  console.error(error && error.stack ? error.stack : error);
+  process.exit(1);
+}});
+"""
+        result = subprocess.run(
+            ["node", "-e", script],
+            check=True,
+            capture_output=True,
+            encoding="utf-8",
+            text=True,
+        )
+        payload = json.loads(result.stdout)
+
+        self.assertEqual(
+            payload["queue"],
+            [
+                {"event_id": "evt1", "action": "keep_unknown"},
+                {"event_id": "late", "action": "delete_event"},
+            ],
+        )
+        self.assertIn("network down", payload["queueHtml"] + payload["queueText"])
+        self.assertFalse(payload["disabledAfter"])
+        self.assertIsNone(payload.get("ariaBusyAfter"))
+
     def test_console_js_apply_reports_degraded_payload_without_results(self):
         app_js = MODULE_PATH.parents[0] / "static" / "app.js"
         script = f"""
