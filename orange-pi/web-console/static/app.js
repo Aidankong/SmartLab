@@ -463,6 +463,14 @@ function activeFaceStatus() {
   return activeButton?.dataset.status || "unknown";
 }
 
+function setActiveFaceFilter(button) {
+  qsa("#faceFilters [data-status]").forEach((item) => {
+    const isActive = item === button;
+    item.classList.toggle("active", isActive);
+    item.setAttribute("aria-pressed", String(isActive));
+  });
+}
+
 async function refreshFaces() {
   const status = activeFaceStatus();
   const eventsPath = `/api/console/faces/events?status=${status}&limit=50`;
@@ -497,6 +505,7 @@ async function applyQueue() {
     return;
   }
   const items = state.queue.slice();
+  let queueMessage = "";
   try {
     const payload = await apiJson(
       "/api/console/faces/annotations/apply",
@@ -510,19 +519,30 @@ async function applyQueue() {
     if (payload.ok === true && !results.length) {
       state.queue = [];
     } else if (payload.ok === false && !results.length) {
-      throw new Error(payload.error || "鍚屾澶辫触");
+      throw new Error(payload.error || "同步失败");
     } else if (results.length) {
+      const failedMessages = [];
       state.queue = items.filter((item) => {
         const result = results.find(
           (candidate) =>
             String(candidate.event_id) === String(item.event_id) &&
             (!candidate.action || candidate.action === item.action)
         );
-        return !annotationSucceeded(result);
+        const failed = !annotationSucceeded(result);
+        if (failed) {
+          const reason = result?.error || result?.status || "同步失败";
+          failedMessages.push(`${item.event_id}: ${reason}`);
+        }
+        return failed;
       });
+      if (failedMessages.length) {
+        queueMessage = `同步失败：${failedMessages.join("；")}`;
+      }
     }
-    renderQueue();
     await refreshFaces();
+    if (queueMessage) {
+      renderQueue(queueMessage);
+    }
   } catch (error) {
     state.queue = items;
     renderQueue(`同步失败：${error.message}`);
@@ -540,9 +560,7 @@ document.addEventListener("DOMContentLoaded", () => {
     if (!button) {
       return;
     }
-    qsa("#faceFilters [data-status]").forEach((item) => {
-      item.classList.toggle("active", item === button);
-    });
+    setActiveFaceFilter(button);
     refreshFaces();
   });
   qsa("[data-action]").forEach((button) => {

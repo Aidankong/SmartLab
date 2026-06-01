@@ -58,11 +58,11 @@
       </div>
       <div class="toolbar faces-toolbar">
         <div id="faceFilters" class="segmented" role="group" aria-label="人脸事件筛选">
-          <button type="button" class="active" data-status="unknown">未知</button>
-          <button type="button" data-status="known">已知</button>
-          <button type="button" data-status="ignored">忽略</button>
-          <button type="button" data-status="deleted">删除</button>
-          <button type="button" data-status="all">全部</button>
+          <button type="button" class="active" data-status="unknown" aria-pressed="true">未知</button>
+          <button type="button" data-status="known" aria-pressed="false">已知</button>
+          <button type="button" data-status="ignored" aria-pressed="false">忽略</button>
+          <button type="button" data-status="deleted" aria-pressed="false">删除</button>
+          <button type="button" data-status="all" aria-pressed="false">全部</button>
         </div>
         <button id="refreshFaces" class="button primary" type="button">刷新人脸</button>
       </div>

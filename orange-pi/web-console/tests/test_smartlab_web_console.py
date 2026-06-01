@@ -176,6 +176,9 @@ class SmartLabWebConsoleScaffoldTests(unittest.TestCase):
         ):
             self.assertIn(f'data-status="{status}"', html)
             self.assertIn(f">{label}</button>", html)
+        self.assertIn('class="active" data-status="unknown" aria-pressed="true"', html)
+        for status in ("known", "ignored", "deleted", "all"):
+            self.assertIn(f'data-status="{status}" aria-pressed="false"', html)
         self.assertIn('id="refreshFaces" class="button primary"', html)
         self.assertIn(">刷新人脸</button>", html)
         self.assertIn('class="face-workbench"', html)
@@ -238,12 +241,119 @@ class SmartLabWebConsoleScaffoldTests(unittest.TestCase):
         self.assertIn("escapeHtml", js)
         self.assertIn('qs("#refreshFaces")', js)
         self.assertIn('qs("#faceFilters")', js)
+        self.assertIn('item.setAttribute("aria-pressed"', js)
         self.assertIn('qsa("[data-action]")', js)
         self.assertIn('qs("#applyQueue")', js)
         self.assertIn('qs("#clearQueue")', js)
         self.assertIn('data-remove-queue-item="${index}"', js)
         self.assertIn("aria-label=", js)
         self.assertIn('qs("#annotationQueue")?.addEventListener("click"', js)
+
+    def test_console_js_face_filter_updates_aria_pressed(self):
+        app_js = MODULE_PATH.parents[0] / "static" / "app.js"
+        script = f"""
+const fs = require("fs");
+const vm = require("vm");
+
+class Element {{
+  constructor(selector) {{
+    this.selector = selector;
+    this.textContent = "";
+    this.innerHTML = "";
+    this.className = "";
+    this.value = "";
+    this.dataset = {{}};
+    this.attributes = {{}};
+    this.listeners = {{}};
+    this._active = false;
+    this.classList = {{
+      contains: (name) => name === "active" && this._active,
+      toggle: (name, value) => {{
+        if (name === "active") this._active = Boolean(value);
+      }},
+      remove() {{}},
+      add: (name) => {{
+        if (name === "active") this._active = true;
+      }}
+    }};
+  }}
+  addEventListener(type, listener) {{ this.listeners[type] = listener; }}
+  setAttribute(name, value) {{ this.attributes[name] = String(value); }}
+  getAttribute(name) {{ return this.attributes[name]; }}
+  focus() {{}}
+  closest(selector) {{ return selector === "[data-status]" ? this : null; }}
+}}
+
+const elements = new Map();
+function element(selector) {{
+  if (!elements.has(selector)) {{
+    elements.set(selector, new Element(selector));
+  }}
+  return elements.get(selector);
+}}
+
+const unknown = new Element("unknown");
+unknown.dataset.status = "unknown";
+unknown._active = true;
+const ignored = new Element("ignored");
+ignored.dataset.status = "ignored";
+const filters = element("#faceFilters");
+
+const context = {{
+  console,
+  Date,
+  JSON,
+  encodeURIComponent,
+  fetch: async (path) => {{
+    if (path === "/api/console/faces/events?status=ignored&limit=50") {{
+      return {{ ok: true, status: 200, text: async () => JSON.stringify({{ ok: true, events: [] }}) }};
+    }}
+    if (path === "/api/console/faces/people") {{
+      return {{ ok: true, status: 200, text: async () => JSON.stringify({{ ok: true, people: [] }}) }};
+    }}
+    if (path === "/api/console/health") {{
+      return {{ ok: true, status: 200, text: async () => JSON.stringify({{ ok: true }}) }};
+    }}
+    throw new Error(`unexpected path ${{path}}`);
+  }},
+  document: {{
+    querySelector: element,
+    querySelectorAll: (selector) => {{
+      if (selector === "#faceFilters [data-status]") return [unknown, ignored];
+      if (selector === ".nav-tabs [data-tab]" || selector === ".page" || selector === "[data-action]") return [];
+      return [];
+    }},
+    addEventListener: (type, listener) => {{
+      if (type === "DOMContentLoaded") listener();
+    }}
+  }}
+}};
+
+vm.createContext(context);
+vm.runInContext(fs.readFileSync({json.dumps(str(app_js))}, "utf8"), context);
+filters.listeners.click({{ target: ignored }});
+setTimeout(() => {{
+  process.stdout.write(JSON.stringify({{
+    unknownPressed: unknown.getAttribute("aria-pressed"),
+    ignoredPressed: ignored.getAttribute("aria-pressed"),
+    unknownActive: unknown.classList.contains("active"),
+    ignoredActive: ignored.classList.contains("active")
+  }}));
+}}, 0);
+"""
+        result = subprocess.run(
+            ["node", "-e", script],
+            check=True,
+            capture_output=True,
+            encoding="utf-8",
+            text=True,
+        )
+        payload = json.loads(result.stdout)
+
+        self.assertEqual(payload["unknownPressed"], "false")
+        self.assertEqual(payload["ignoredPressed"], "true")
+        self.assertFalse(payload["unknownActive"])
+        self.assertTrue(payload["ignoredActive"])
 
     def test_console_js_can_remove_pending_annotation_item(self):
         app_js = MODULE_PATH.parents[0] / "static" / "app.js"
@@ -411,7 +521,7 @@ const context = {{
           ok: false,
           results: [
             {{ event_id: "evt 1/<x>", action: "keep_unknown", status: "applied" }},
-            {{ event_id: "missing", action: "delete_event", status: "failed", error: "not found" }}
+            {{ event_id: "missing", action: "delete_event", status: "failed", error: "cannot delete protected event" }}
           ]
         }})
       }};
@@ -443,7 +553,9 @@ vm.runInContext(fs.readFileSync({json.dumps(str(app_js))}, "utf8"), context);
     eventsHtml: element("#faceEvents").innerHTML,
     peopleHtml: element("#existingPerson").innerHTML,
     previewHtml: element("#facePreview").innerHTML,
-    queue: vm.runInContext("state.queue", context)
+    queue: vm.runInContext("state.queue", context),
+    queueHtml: element("#annotationQueue").innerHTML,
+    queueText: element("#annotationQueue").textContent
   }}));
 }})().catch((error) => {{
   console.error(error && error.stack ? error.stack : error);
@@ -466,6 +578,7 @@ vm.runInContext(fs.readFileSync({json.dumps(str(app_js))}, "utf8"), context);
         self.assertIn("/api/console/faces/events/evt%201%2F%3Cx%3E/thumb", payload["eventsHtml"])
         self.assertIn("/api/console/faces/events/evt%201%2F%3Cx%3E/image", payload["previewHtml"])
         self.assertEqual(payload["queue"], [{"event_id": "missing", "action": "delete_event"}])
+        self.assertIn("cannot delete protected event", payload["queueHtml"] + payload["queueText"])
 
     def test_console_js_refresh_clears_stale_face_preview(self):
         app_js = MODULE_PATH.parents[0] / "static" / "app.js"
@@ -645,6 +758,88 @@ vm.runInContext(fs.readFileSync({json.dumps(str(app_js))}, "utf8"), context);
 
         self.assertEqual(payload["queue"], [{"event_id": "evt1", "action": "keep_unknown"}])
         self.assertIn("backend refused batch", payload["queueHtml"] + payload["queueText"])
+
+    def test_console_js_apply_uses_readable_fallback_for_empty_degraded_payload(self):
+        app_js = MODULE_PATH.parents[0] / "static" / "app.js"
+        script = f"""
+const fs = require("fs");
+const vm = require("vm");
+
+class Element {{
+  constructor(selector) {{
+    this.selector = selector;
+    this.textContent = "";
+    this.innerHTML = "";
+    this.className = "";
+    this.value = "";
+    this.dataset = {{}};
+    this.classList = {{ contains: () => true, toggle() {{}}, remove() {{}}, add() {{}} }};
+  }}
+  addEventListener() {{}}
+  setAttribute(name, value) {{ this[name] = value; }}
+  focus() {{}}
+}}
+
+const elements = new Map();
+function element(selector) {{
+  if (!elements.has(selector)) {{
+    elements.set(selector, new Element(selector));
+  }}
+  return elements.get(selector);
+}}
+
+const context = {{
+  console,
+  Date,
+  JSON,
+  encodeURIComponent,
+  fetch: async (path) => {{
+    if (path === "/api/console/faces/annotations/apply") {{
+      return {{
+        ok: true,
+        status: 200,
+        text: async () => JSON.stringify({{ ok: false }})
+      }};
+    }}
+    throw new Error(`unexpected path ${{path}}`);
+  }},
+  document: {{
+    querySelector: element,
+    querySelectorAll: () => [],
+    addEventListener: () => {{}}
+  }}
+}};
+
+vm.createContext(context);
+vm.runInContext(fs.readFileSync({json.dumps(str(app_js))}, "utf8"), context);
+
+(async () => {{
+  vm.runInContext('state.queue.push({{ event_id: "evt1", action: "keep_unknown" }})', context);
+  await context.applyQueue();
+  process.stdout.write(JSON.stringify({{
+    queue: vm.runInContext("state.queue", context),
+    queueHtml: element("#annotationQueue").innerHTML,
+    queueText: element("#annotationQueue").textContent
+  }}));
+}})().catch((error) => {{
+  console.error(error && error.stack ? error.stack : error);
+  process.exit(1);
+}});
+"""
+        result = subprocess.run(
+            ["node", "-e", script],
+            check=True,
+            capture_output=True,
+            encoding="utf-8",
+            text=True,
+        )
+        payload = json.loads(result.stdout)
+        rendered = payload["queueHtml"] + payload["queueText"]
+
+        self.assertEqual(payload["queue"], [{"event_id": "evt1", "action": "keep_unknown"}])
+        self.assertIn("同步失败：同步失败", rendered)
+        self.assertNotIn("鍚屾", rendered)
+        self.assertNotIn("閸氬", rendered)
 
     def test_console_js_existing_person_reassigns_known_events(self):
         app_js = MODULE_PATH.parents[0] / "static" / "app.js"
