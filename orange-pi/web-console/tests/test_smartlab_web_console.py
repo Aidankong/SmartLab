@@ -2852,6 +2852,78 @@ vm.runInContext(fs.readFileSync({json.dumps(str(app_js))}, "utf8"), context);
         self.assertEqual(response["status"], 400)
         self.assertEqual(payload["code"], "invalid_input")
 
+    def test_handler_rejects_non_loopback_announcement_save_without_token(self):
+        calls = []
+        config = self.mod.ConsoleConfig(admin_token="")
+        original_save = self.mod.console_save_announcements
+        self.mod.console_save_announcements = (
+            lambda _config, payload: calls.append(payload) or {"ok": True}
+        )
+        try:
+            response = self._request_from_handler(
+                config,
+                "POST",
+                "/api/console/announcements",
+                body=json.dumps({"enabled": True}).encode("utf-8"),
+                headers={"Content-Type": "application/json"},
+                client_address=("192.0.2.10", 43000),
+            )
+        finally:
+            self.mod.console_save_announcements = original_save
+
+        payload = json.loads(response["body"].decode("utf-8"))
+        self.assertEqual(response["status"], 403)
+        self.assertEqual(payload["code"], "forbidden")
+        self.assertNotIn("secret", response["body"].decode("utf-8").lower())
+        self.assertEqual(calls, [])
+
+    def test_handler_allows_non_loopback_announcement_save_with_token(self):
+        calls = []
+        config = self.mod.ConsoleConfig(admin_token="secret-token")
+        original_save = self.mod.console_save_announcements
+        self.mod.console_save_announcements = (
+            lambda _config, payload: calls.append(payload) or {"ok": True}
+        )
+        try:
+            response = self._request_from_handler(
+                config,
+                "POST",
+                "/api/console/announcements",
+                body=json.dumps({"enabled": True}).encode("utf-8"),
+                headers={
+                    "Content-Type": "application/json",
+                    "X-SmartLab-Admin-Token": "secret-token",
+                },
+                client_address=("192.0.2.10", 43000),
+            )
+        finally:
+            self.mod.console_save_announcements = original_save
+
+        self.assertEqual(response["status"], 200)
+        self.assertEqual(calls, [{"enabled": True}])
+
+    def test_handler_allows_loopback_announcement_save_without_token(self):
+        calls = []
+        config = self.mod.ConsoleConfig(admin_token="")
+        original_save = self.mod.console_save_announcements
+        self.mod.console_save_announcements = (
+            lambda _config, payload: calls.append(payload) or {"ok": True}
+        )
+        try:
+            response = self._request_from_handler(
+                config,
+                "POST",
+                "/api/console/announcements",
+                body=json.dumps({"enabled": True}).encode("utf-8"),
+                headers={"Content-Type": "application/json"},
+                client_address=("127.0.0.1", 43000),
+            )
+        finally:
+            self.mod.console_save_announcements = original_save
+
+        self.assertEqual(response["status"], 200)
+        self.assertEqual(calls, [{"enabled": True}])
+
     def test_handler_routes_announcement_preview_before_save(self):
         calls = []
         config = self.mod.ConsoleConfig()
