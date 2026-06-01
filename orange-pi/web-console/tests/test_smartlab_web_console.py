@@ -1017,6 +1017,7 @@ vm.runInContext(fs.readFileSync({json.dumps(str(app_js))}, "utf8"), context);
   await Promise.all([first, second]);
   process.stdout.write(JSON.stringify({{
     postBodies,
+    queue: vm.runInContext("state.queue", context),
     busySnapshot,
     disabledAfter: applyButton.disabled,
     ariaBusyAfter: applyButton.getAttribute("aria-busy")
@@ -1040,6 +1041,7 @@ vm.runInContext(fs.readFileSync({json.dumps(str(app_js))}, "utf8"), context);
             json.loads(payload["postBodies"][0]),
             {"items": [{"event_id": "evt1", "action": "keep_unknown"}]},
         )
+        self.assertEqual(payload["queue"], [{"event_id": "late", "action": "delete_event"}])
         self.assertTrue(payload["busySnapshot"]["disabled"])
         self.assertEqual(payload["busySnapshot"]["ariaBusy"], "true")
         self.assertFalse(payload["disabledAfter"])

@@ -531,6 +531,10 @@ function annotationSucceeded(result) {
   return result && (result.ok === true || ["applied", "success", "ok"].includes(result.status));
 }
 
+function annotationItemKey(item) {
+  return [item.event_id, item.action, item.person || ""].map((part) => String(part ?? "")).join("\u001f");
+}
+
 async function applyQueue() {
   if (state.applyingQueue) {
     return;
@@ -540,6 +544,7 @@ async function applyQueue() {
     return;
   }
   const items = state.queue.slice();
+  const submittedKeys = new Set(items.map(annotationItemKey));
   let queueMessage = "";
   setApplyQueueBusy(true);
   try {
@@ -552,13 +557,14 @@ async function applyQueue() {
       true
     );
     const results = Array.isArray(payload.results) ? payload.results : [];
+    let failedItems = [];
     if (payload.ok === true && !results.length) {
-      state.queue = [];
+      failedItems = [];
     } else if (payload.ok === false && !results.length) {
       throw new Error(payload.error || "同步失败");
     } else if (results.length) {
       const failedMessages = [];
-      state.queue = items.filter((item) => {
+      failedItems = items.filter((item) => {
         const result = results.find(
           (candidate) =>
             String(candidate.event_id) === String(item.event_id) &&
@@ -575,6 +581,15 @@ async function applyQueue() {
         queueMessage = `同步失败：${failedMessages.join("；")}`;
       }
     }
+    const queuedKeys = new Set(failedItems.map(annotationItemKey));
+    state.queue.forEach((item) => {
+      const key = annotationItemKey(item);
+      if (!submittedKeys.has(key) && !queuedKeys.has(key)) {
+        failedItems.push(item);
+        queuedKeys.add(key);
+      }
+    });
+    state.queue = failedItems;
     await refreshFaces();
     if (queueMessage) {
       renderQueue(queueMessage);
