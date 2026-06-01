@@ -113,7 +113,7 @@ journalctl -u smartlab-web-console -n 100 --no-pager
 curl http://127.0.0.1:8088/api/console/health
 ```
 
-The web console can request a face service restart, schedule its own restart, save or preview announcements, and apply face annotation queues. Loopback requests are allowed for maintenance actions. Requests from other LAN clients require an admin token when one is configured.
+The web console can request a face service restart, schedule its own restart, save or preview announcements, and apply face annotation queues. Face review actions include assigning events to people, keeping unknown events, soft-deleting events, and marking false positives/non-face detections without adding samples. Loopback requests are allowed for maintenance actions. Requests from other LAN clients require an admin token when one is configured.
 
 ### Optional Admin Token
 

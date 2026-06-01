@@ -15,6 +15,7 @@ const WEB_ANNOTATION_ACTIONS = new Set([
   "reassign",
   "keep_unknown",
   "delete_event",
+  "mark_false_positive",
 ]);
 
 const qs = (selector, root = document) => root.querySelector(selector);

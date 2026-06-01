@@ -194,10 +194,10 @@ class SmartLabWebConsoleScaffoldTests(unittest.TestCase):
             ("create_person", "新建人员"),
             ("keep_unknown", "保持未知"),
             ("delete_event", "软删除"),
+            ("mark_false_positive", "标为非人脸"),
         ):
             self.assertIn(f'data-action="{action}"', html)
             self.assertIn(f">{label}</button>", html)
-        self.assertNotIn('data-action="mark_false_positive"', html)
         self.assertIn('id="annotationQueue"', html)
         self.assertIn('id="applyQueue"', html)
         self.assertIn(">同步标注</button>", html)
@@ -1045,7 +1045,7 @@ vm.runInContext(fs.readFileSync({json.dumps(str(app_js))}, "utf8"), context);
 vm.runInContext(`
 state.events = [{{ event_id: "evt-1", status: "unknown" }}];
 state.selectedEventId = "evt-1";
-queueAnnotation("mark_false_positive");
+queueAnnotation("merge_person");
 `, context);
 
 process.stdout.write(JSON.stringify({{
@@ -1066,6 +1066,104 @@ process.stdout.write(JSON.stringify({{
         self.assertEqual(payload["queue"], [])
         self.assertIn("Unsupported annotation action", payload["queueText"])
         self.assertEqual(payload["queueClass"], "empty-state")
+
+    def test_console_js_queues_and_applies_false_positive_without_person(self):
+        app_js = MODULE_PATH.parents[0] / "static" / "app.js"
+        script = f"""
+const fs = require("fs");
+const vm = require("vm");
+
+class Element {{
+  constructor(selector) {{
+    this.selector = selector;
+    this.textContent = "";
+    this.innerHTML = "";
+    this.className = "";
+    this.value = "";
+    this.disabled = false;
+    this.dataset = {{}};
+    this.attributes = {{}};
+    this.classList = {{ contains: () => true, toggle() {{}}, remove() {{}}, add() {{}} }};
+  }}
+  addEventListener() {{}}
+  setAttribute(name, value) {{ this.attributes[name] = String(value); }}
+  getAttribute(name) {{ return this.attributes[name]; }}
+  removeAttribute(name) {{ delete this.attributes[name]; }}
+  focus() {{}}
+}}
+
+const elements = new Map();
+function element(selector) {{
+  if (!elements.has(selector)) {{
+    elements.set(selector, new Element(selector));
+  }}
+  return elements.get(selector);
+}}
+
+let applyBody = null;
+const context = {{
+  console,
+  Date,
+  JSON,
+  encodeURIComponent,
+  fetch: async (path, options = {{}}) => {{
+    if (path === "/api/console/faces/annotations/apply") {{
+      applyBody = options.body;
+      return {{
+        ok: true,
+        status: 200,
+        text: async () => JSON.stringify({{
+          ok: true,
+          results: [{{ event_id: "evt-false", action: "mark_false_positive", status: "applied" }}]
+        }})
+      }};
+    }}
+    if (path.startsWith("/api/console/faces/events")) {{
+      return {{ ok: true, status: 200, text: async () => JSON.stringify({{ events: [] }}) }};
+    }}
+    if (path === "/api/console/faces/people") {{
+      return {{ ok: true, status: 200, text: async () => JSON.stringify({{ people: [] }}) }};
+    }}
+    throw new Error(`unexpected path ${{path}}`);
+  }},
+  document: {{
+    querySelector: element,
+    querySelectorAll: () => [],
+    addEventListener: () => {{}}
+  }}
+}};
+
+vm.createContext(context);
+vm.runInContext(fs.readFileSync({json.dumps(str(app_js))}, "utf8"), context);
+
+(async () => {{
+  vm.runInContext('state.events = [{{ event_id: "evt-false", status: "unknown" }}]; state.selectedEventId = "evt-false";', context);
+  context.queueAnnotation("mark_false_positive");
+  const queued = vm.runInContext("state.queue.slice()", context);
+  await context.applyQueue();
+  process.stdout.write(JSON.stringify({{
+    queued,
+    applyPayload: JSON.parse(applyBody),
+    queue: vm.runInContext("state.queue", context)
+  }}));
+}})().catch((error) => {{
+  console.error(error && error.stack ? error.stack : error);
+  process.exit(1);
+}});
+"""
+        result = subprocess.run(
+            ["node", "-e", script],
+            check=True,
+            capture_output=True,
+            encoding="utf-8",
+            text=True,
+        )
+        payload = json.loads(result.stdout)
+
+        expected_item = {"event_id": "evt-false", "action": "mark_false_positive"}
+        self.assertEqual(payload["queued"], [expected_item])
+        self.assertEqual(payload["applyPayload"], {"items": [expected_item]})
+        self.assertEqual(payload["queue"], [])
 
     def test_console_js_faces_queue_partial_failures_and_escapes_values(self):
         app_js = MODULE_PATH.parents[0] / "static" / "app.js"
@@ -2839,7 +2937,7 @@ vm.runInContext(fs.readFileSync({json.dumps(str(app_js))}, "utf8"), context);
             {"items": [{"event_id": "evt1", "action": "keep_unknown"}]},
         )
 
-    def test_face_proxy_annotation_items_accept_delete_event_and_reassign(self):
+    def test_face_proxy_annotation_items_accept_delete_reassign_and_false_positive(self):
         calls = []
         config = self.mod.ConsoleConfig(face_api_base="http://face.local:5000")
 
@@ -2852,6 +2950,7 @@ vm.runInContext(fs.readFileSync({json.dumps(str(app_js))}, "utf8"), context);
             [
                 {"event_id": "evt1", "action": "delete_event"},
                 {"event_id": "evt2", "action": "reassign", "person": "person-1"},
+                {"event_id": "evt3", "action": "mark_false_positive"},
             ],
             fetcher=fake_fetch,
         )
@@ -2860,6 +2959,7 @@ vm.runInContext(fs.readFileSync({json.dumps(str(app_js))}, "utf8"), context);
             [
                 {"event_id": "evt1", "action": "delete_event"},
                 {"event_id": "evt2", "action": "reassign", "person": "person-1"},
+                {"event_id": "evt3", "action": "mark_false_positive"},
             ],
             fetcher=fake_fetch,
         )
@@ -2871,6 +2971,7 @@ vm.runInContext(fs.readFileSync({json.dumps(str(app_js))}, "utf8"), context);
                 "items": [
                     {"event_id": "evt1", "action": "delete_event"},
                     {"event_id": "evt2", "action": "reassign", "person": "person-1"},
+                    {"event_id": "evt3", "action": "mark_false_positive"},
                 ]
             },
         )
@@ -2880,6 +2981,7 @@ vm.runInContext(fs.readFileSync({json.dumps(str(app_js))}, "utf8"), context);
                 "items": [
                     {"event_id": "evt1", "action": "delete_event"},
                     {"event_id": "evt2", "action": "reassign", "person": "person-1"},
+                    {"event_id": "evt3", "action": "mark_false_positive"},
                 ]
             },
         )

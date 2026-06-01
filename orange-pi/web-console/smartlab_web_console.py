@@ -189,6 +189,7 @@ WEB_ANNOTATION_ACTIONS = {
     "reassign",
     "keep_unknown",
     "delete_event",
+    "mark_false_positive",
 }
 WEB_ANNOTATION_PERSON_ACTIONS = {"assign_existing", "create_person", "reassign"}
 
