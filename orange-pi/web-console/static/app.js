@@ -5,6 +5,7 @@ const state = {
   people: [],
   queue: [],
   selectedEventId: null,
+  applyingQueue: false,
 };
 
 const WEB_ANNOTATION_ACTIONS = new Set([
@@ -322,9 +323,10 @@ function renderEvents() {
       const encodedEventId = encodeURIComponent(eventId);
       const person = event.person ?? event.person_name ?? event.subject ?? "未归档";
       const timestamp = event.timestamp ?? event.created_at ?? event.time ?? "时间未知";
-      const activeClass = String(state.selectedEventId) === eventId ? " active" : "";
+      const isActive = String(state.selectedEventId) === eventId;
+      const activeClass = isActive ? " active" : "";
       return `
-        <button type="button" class="event-row${activeClass}" data-event-id="${escapeHtml(eventId)}">
+        <button type="button" class="event-row${activeClass}" data-event-id="${escapeHtml(eventId)}" aria-pressed="${isActive}">
           <img class="event-thumb" src="/api/console/faces/events/${encodedEventId}/thumb" alt="" onerror="this.hidden=true">
           <span class="event-main">
             <span class="event-title">${escapeHtml(person)}</span>
@@ -349,7 +351,9 @@ function selectFaceEvent(eventId) {
   }
   const event = selectedEvent();
   qsa(".event-row", qs("#faceEvents")).forEach((row) => {
-    row.classList.toggle("active", String(row.dataset.eventId) === String(eventId));
+    const isActive = String(row.dataset.eventId) === String(eventId);
+    row.classList.toggle("active", isActive);
+    row.setAttribute("aria-pressed", String(isActive));
   });
 
   if (!event) {
@@ -469,6 +473,22 @@ function renderQueue(message = "") {
     .join("");
 }
 
+function setApplyQueueBusy(isBusy) {
+  state.applyingQueue = isBusy;
+  const button = qs("#applyQueue");
+  if (!button) {
+    return;
+  }
+  button.disabled = isBusy;
+  if (isBusy) {
+    button.setAttribute("aria-busy", "true");
+  } else if (button.removeAttribute) {
+    button.removeAttribute("aria-busy");
+  } else {
+    button.setAttribute("aria-busy", "false");
+  }
+}
+
 function activeFaceStatus() {
   const activeButton =
     qsa("#faceFilters [data-status]").find((button) => button.classList.contains("active")) ||
@@ -494,12 +514,11 @@ async function refreshFaces() {
     ]);
     state.events = eventsPayload.events || eventsPayload.items || [];
     state.people = peoplePayload.people || peoplePayload.items || [];
-    if (!selectedEvent()) {
-      state.selectedEventId = null;
-      selectFaceEvent(null);
-    }
+    const selectedEventId = selectedEvent() ? state.selectedEventId : null;
+    state.selectedEventId = selectedEventId;
     renderPeople();
     renderEvents();
+    selectFaceEvent(selectedEventId);
     renderQueue();
   } catch (error) {
     state.events = [];
@@ -513,18 +532,22 @@ function annotationSucceeded(result) {
 }
 
 async function applyQueue() {
+  if (state.applyingQueue) {
+    return;
+  }
   if (!state.queue.length) {
     renderQueue("队列为空");
     return;
   }
   const items = state.queue.slice();
   let queueMessage = "";
+  setApplyQueueBusy(true);
   try {
     const payload = await apiJson(
       "/api/console/faces/annotations/apply",
       {
         method: "POST",
-        body: JSON.stringify({ items: state.queue }),
+        body: JSON.stringify({ items }),
       },
       true
     );
@@ -559,6 +582,8 @@ async function applyQueue() {
   } catch (error) {
     state.queue = items;
     renderQueue(`同步失败：${error.message}`);
+  } finally {
+    setApplyQueueBusy(false);
   }
 }
 
