@@ -165,6 +165,13 @@ main {
   margin-bottom: 16px;
 }
 
+.token-field {
+  display: grid;
+  flex: 1 1 260px;
+  gap: 6px;
+  max-width: 420px;
+}
+
 .faces-toolbar {
   justify-content: space-between;
 }
@@ -373,6 +380,71 @@ main {
   margin-top: 16px;
 }
 
+.person-announcement-panel,
+.preview-panel {
+  min-height: 112px;
+  margin-top: 16px;
+}
+
+.person-announcements {
+  display: grid;
+  gap: 10px;
+}
+
+.person-announcement-row {
+  display: grid;
+  grid-template-columns: minmax(120px, 180px) minmax(120px, 160px) minmax(0, 1fr) auto;
+  gap: 10px;
+  align-items: center;
+  min-height: 46px;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--line);
+}
+
+.person-announcement-row:last-child {
+  border-bottom: 0;
+}
+
+.person-name,
+.summary-list strong {
+  overflow-wrap: anywhere;
+}
+
+.checkbox-line {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 12px;
+  color: var(--text);
+  font-weight: 600;
+}
+
+.checkbox-line input {
+  flex: 0 0 auto;
+  width: auto;
+  min-height: 0;
+  margin: 0;
+}
+
+.inline-form {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 10px;
+  align-items: start;
+}
+
+.summary-list {
+  display: grid;
+  gap: 8px;
+  color: var(--muted);
+}
+
+.summary-list div {
+  display: grid;
+  grid-template-columns: minmax(86px, 120px) minmax(0, 1fr);
+  gap: 10px;
+}
+
 .badge {
   display: inline-flex;
   align-items: center;
@@ -574,6 +646,10 @@ textarea {
     flex-direction: column;
   }
 
+  .token-field {
+    max-width: none;
+  }
+
   .grid,
   .overview-grid {
     grid-template-columns: 1fr;
@@ -587,6 +663,12 @@ textarea {
   .button,
   .command-button {
     width: 100%;
+  }
+
+  .person-announcement-row,
+  .inline-form,
+  .summary-list div {
+    grid-template-columns: 1fr;
   }
 }
 

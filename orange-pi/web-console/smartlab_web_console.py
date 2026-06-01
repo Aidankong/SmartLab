@@ -684,6 +684,18 @@ def make_handler(config):
             parsed = urllib.parse.urlparse(self.path)
             path = parsed.path
             try:
+                if path == "/api/console/service/restart":
+                    if not _is_authorized_for_maintenance(config, self.headers, self.client_address):
+                        self.send_api_error("forbidden", code="forbidden", status=403)
+                        return
+                    payload = _json_payload_from_request(self)
+                    service_name = str(payload.get("service") or "").strip()
+                    if not service_name:
+                        raise ValueError("missing service")
+                    result = restart_console_service(service_name)
+                    status = 200 if result.get("ok") else 400
+                    self.send_json_payload(result, status=status)
+                    return
                 service_name = self._parse_service_restart_path(path)
                 if service_name:
                     if not _is_authorized_for_maintenance(config, self.headers, self.client_address):

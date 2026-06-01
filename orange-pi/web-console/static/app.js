@@ -3,6 +3,7 @@ const state = {
   health: null,
   events: [],
   people: [],
+  announcements: {},
   queue: [],
   selectedEventId: null,
   applyingQueue: false,
@@ -230,6 +231,7 @@ function renderOverview(health, lastRefreshText) {
   if (recentEvents) {
     recentEvents.textContent = "事件列表稍后加载";
   }
+  renderDeviceSummary(overview);
   if (lastRefreshText) {
     setText("#lastRefresh", lastRefreshText);
   }
@@ -267,6 +269,243 @@ async function refreshDiagnostics() {
     output.textContent = JSON.stringify(diagnostics, null, 2);
   } catch (error) {
     output.textContent = `诊断失败：${error.message}`;
+  }
+}
+
+function adminTokenHeaders() {
+  const token = qs("#adminToken")?.value.trim() || "";
+  return token ? { "X-SmartLab-Admin-Token": token } : {};
+}
+
+function setAnnouncementStatus(kind, text) {
+  const status = qs("#announcementStatus");
+  if (!status) {
+    return;
+  }
+  status.className = `badge badge-${kind}`;
+  status.textContent = text;
+}
+
+function setServiceRestartStatus(text) {
+  setText("#serviceRestartStatus", text);
+}
+
+function personName(person) {
+  return String(person?.name ?? person?.display_name ?? person?.person_id ?? person?.id ?? "").trim();
+}
+
+function personGreeting(person) {
+  return String(person?.greeting ?? person?.announcement ?? person?.spoken_text ?? "").trim();
+}
+
+function renderAnnouncementConfig(config = {}) {
+  const normalized = config || {};
+  const defaultKnownText = qs("#defaultKnownText");
+  const strangerEnabled = qs("#strangerEnabled");
+  const strangerText = qs("#strangerText");
+  if (defaultKnownText) {
+    defaultKnownText.value = normalized.default_known_text || "欢迎回来";
+  }
+  if (strangerEnabled) {
+    strangerEnabled.checked = normalized.stranger_enabled !== false;
+  }
+  if (strangerText) {
+    strangerText.value = normalized.stranger_text || "检测到陌生人";
+  }
+
+  const container = qs("#personAnnouncements");
+  if (!container) {
+    return;
+  }
+  const people = Array.isArray(state.people) ? state.people : [];
+  if (!people.length) {
+    container.className = "person-announcements empty-state";
+    container.textContent = "暂无已注册人员";
+    return;
+  }
+
+  const personConfig = normalized.people || {};
+  container.className = "person-announcements";
+  container.innerHTML = people
+    .map((person) => {
+      const name = personName(person);
+      if (!name) {
+        return "";
+      }
+      const override = personConfig[name] || {};
+      const hasOverride = Object.prototype.hasOwnProperty.call(personConfig, name);
+      const enabled = hasOverride ? Boolean(override.enabled) : false;
+      const text = hasOverride ? override.text || "" : personGreeting(person);
+      return `
+        <div class="person-announcement-row">
+          <strong class="person-name">${escapeHtml(name)}</strong>
+          <label class="checkbox-line">
+            <input type="checkbox" data-person-override="${escapeHtml(name)}" ${enabled ? "checked" : ""}>
+            <span>启用专属</span>
+          </label>
+          <input type="text" data-person-announcement="${escapeHtml(name)}" value="${escapeHtml(text)}" placeholder="留空使用默认文案">
+          <button type="button" class="button" data-clear-person-announcement="${escapeHtml(name)}">清除</button>
+        </div>
+      `;
+    })
+    .join("");
+}
+
+async function loadAnnouncements() {
+  setAnnouncementStatus("muted", "正在读取");
+  try {
+    const [configPayload, peoplePayload] = await Promise.all([
+      apiJson("/api/console/announcements", {}, true),
+      apiJson("/api/console/faces/people", {}, true),
+    ]);
+    state.people = peoplePayload.people || peoplePayload.items || [];
+    state.announcements = configPayload.config || configPayload || {};
+    renderAnnouncementConfig(state.announcements);
+    setAnnouncementStatus("ok", "已读取");
+  } catch (error) {
+    setAnnouncementStatus("danger", "读取失败");
+    setText("#personAnnouncements", `读取播报配置失败：${error.message}`);
+  }
+}
+
+function personOverrideEnabled(name) {
+  const override = qsa("[data-person-override]").find(
+    (input) => input.dataset.personOverride === name
+  );
+  return Boolean(override?.checked);
+}
+
+async function saveAnnouncements() {
+  const people = {};
+  qsa("[data-person-announcement]").forEach((input) => {
+    const name = input.dataset.personAnnouncement;
+    const text = input.value.trim();
+    if (name && personOverrideEnabled(name) && text) {
+      people[name] = { enabled: true, text };
+    }
+  });
+  const payload = {
+    default_known_text: qs("#defaultKnownText")?.value.trim() || "",
+    stranger_enabled: Boolean(qs("#strangerEnabled")?.checked),
+    stranger_text: qs("#strangerText")?.value.trim() || "",
+    people,
+  };
+
+  setAnnouncementStatus("muted", "正在保存");
+  try {
+    await apiJson(
+      "/api/console/announcements",
+      {
+        method: "POST",
+        headers: adminTokenHeaders(),
+        body: JSON.stringify(payload),
+      },
+      true
+    );
+    setAnnouncementStatus("ok", "保存成功");
+    await loadAnnouncements();
+  } catch (error) {
+    setAnnouncementStatus("danger", "保存失败");
+    setText("#announcementStatus", `保存失败`);
+    setText("#personAnnouncements", `保存播报配置失败：${error.message}`);
+  }
+}
+
+async function previewAnnouncement() {
+  const text =
+    qs("#previewAnnouncementText")?.value.trim() ||
+    qs("#defaultKnownText")?.value.trim() ||
+    "";
+  if (!text) {
+    setAnnouncementStatus("warning", "请输入测试文案");
+    return;
+  }
+  setAnnouncementStatus("muted", "正在测试");
+  try {
+    await apiJson("/api/console/announcements/preview", {
+        method: "POST",
+        headers: adminTokenHeaders(),
+        body: JSON.stringify({ text }),
+      },
+      true
+    );
+    setAnnouncementStatus("ok", "测试播报已发送");
+  } catch (error) {
+    setAnnouncementStatus("danger", "测试失败");
+  }
+}
+
+function renderSummaryRows(rows) {
+  return rows
+    .map(
+      ([label, value]) => `
+        <div>
+          <span>${escapeHtml(label)}</span>
+          <strong>${escapeHtml(value === undefined || value === null || value === "" ? "未知" : value)}</strong>
+        </div>
+      `
+    )
+    .join("");
+}
+
+function renderDeviceSummary(health = state.health || {}) {
+  const device = health.orange_pi || {};
+  const face = health.face || {};
+  const detector = face.detector || {};
+  const cameraStatus = face.camera_status || face.camera || face.status || "未知";
+  const fps = face.camera_fps || face.target_fps || 5;
+  const network = qs("#networkSummary");
+  const camera = qs("#cameraSummary");
+  if (network) {
+    network.innerHTML = renderSummaryRows([
+      ["状态", device.status || health.status || "未知"],
+      ["IP", device.ip],
+      ["运行时间", device.uptime],
+    ]);
+  }
+  if (camera) {
+    camera.innerHTML = renderSummaryRows([
+      ["目标帧率", `${fps} FPS`],
+      ["摄像头", cameraStatus],
+      ["检测后端", detector.backend],
+    ]);
+  }
+}
+
+async function refreshDevice() {
+  setServiceRestartStatus("正在刷新设备状态");
+  try {
+    const health = await apiJson("/api/console/health", {}, true);
+    state.health = health;
+    renderDeviceSummary(health);
+    setServiceRestartStatus(`设备状态已刷新 ${formatRefreshTime()}`);
+  } catch (error) {
+    setServiceRestartStatus(`设备状态刷新失败：${error.message}`);
+  }
+}
+
+async function restartService(serviceName) {
+  const labels = {
+    face: "人脸服务",
+    "web-console": "Web 控制台",
+  };
+  const label = labels[serviceName] || serviceName;
+  if (!confirm(`确认重启 ${label}？`)) {
+    return;
+  }
+  setServiceRestartStatus(`正在请求重启 ${label}`);
+  try {
+    await apiJson("/api/console/service/restart", {
+        method: "POST",
+        headers: adminTokenHeaders(),
+        body: JSON.stringify({ service: serviceName }),
+      },
+      true
+    );
+    setServiceRestartStatus(`${label} 重启请求已发送`);
+    await refreshDevice();
+  } catch (error) {
+    setServiceRestartStatus(`${label} 重启失败：${error.message}`);
   }
 }
 
@@ -613,6 +852,32 @@ document.addEventListener("DOMContentLoaded", () => {
   qs("#refreshHealth")?.addEventListener("click", refreshHealth);
   qs("#refreshDiagnostics")?.addEventListener("click", refreshDiagnostics);
   qs("#refreshFaces")?.addEventListener("click", refreshFaces);
+  qs("#loadAnnouncements")?.addEventListener("click", loadAnnouncements);
+  qs("#saveAnnouncements")?.addEventListener("click", saveAnnouncements);
+  qs("#previewAnnouncement")?.addEventListener("click", previewAnnouncement);
+  qs("#refreshDevice")?.addEventListener("click", refreshDevice);
+  qsa("[data-service]").forEach((button) => {
+    button.addEventListener("click", () => restartService(button.dataset.service));
+  });
+  qs("#personAnnouncements")?.addEventListener("click", (event) => {
+    const button = event.target.closest("[data-clear-person-announcement]");
+    if (!button) {
+      return;
+    }
+    const name = button.dataset.clearPersonAnnouncement;
+    const input = qsa("[data-person-announcement]").find(
+      (item) => item.dataset.personAnnouncement === name
+    );
+    const override = qsa("[data-person-override]").find(
+      (item) => item.dataset.personOverride === name
+    );
+    if (input) {
+      input.value = "";
+    }
+    if (override) {
+      override.checked = false;
+    }
+  });
   qs("#faceFilters")?.addEventListener("click", (event) => {
     const button = event.target.closest("[data-status]");
     if (!button) {

@@ -107,20 +107,46 @@
     <section id="announcements" class="page" role="tabpanel" aria-labelledby="announcementsTab" hidden>
       <div class="section-heading">
         <h2 id="announcementsTitle">播报设置</h2>
-        <span class="badge badge-muted">未保存</span>
+        <span id="announcementStatus" class="badge badge-muted" role="status">等待加载</span>
+      </div>
+      <div class="toolbar">
+        <label class="token-field" for="adminToken">
+          <span class="field-label">管理员令牌</span>
+          <input id="adminToken" type="password" autocomplete="off" placeholder="远程维护时填写，留空用于本机">
+        </label>
+        <button id="loadAnnouncements" class="button" type="button">读取配置</button>
+        <button id="saveAnnouncements" class="button primary" type="button">保存配置</button>
       </div>
       <div class="grid">
         <article class="panel">
           <h3>默认欢迎语</h3>
-          <label class="field-label" for="knownAnnouncement">已识别人员</label>
-          <textarea id="knownAnnouncement" rows="4" placeholder="欢迎回来"></textarea>
+          <label class="field-label" for="defaultKnownText">已知人员默认文案</label>
+          <input id="defaultKnownText" type="text" autocomplete="off" placeholder="欢迎回来">
         </article>
         <article class="panel">
           <h3>陌生人提示</h3>
-          <label class="field-label" for="strangerAnnouncement">未识别人员</label>
-          <textarea id="strangerAnnouncement" rows="4" placeholder="检测到陌生人"></textarea>
+          <label class="checkbox-line" for="strangerEnabled">
+            <input id="strangerEnabled" type="checkbox">
+            <span>启用陌生人播报</span>
+          </label>
+          <label class="field-label" for="strangerText">陌生人文案</label>
+          <input id="strangerText" type="text" autocomplete="off" placeholder="检测到陌生人">
         </article>
       </div>
+      <article class="panel person-announcement-panel">
+        <div class="section-heading">
+          <h3>人员专属播报</h3>
+          <span class="badge badge-muted">按已注册人员生成</span>
+        </div>
+        <div id="personAnnouncements" class="person-announcements empty-state">等待人员列表</div>
+      </article>
+      <article class="panel preview-panel">
+        <h3>测试播报</h3>
+        <div class="inline-form">
+          <input id="previewAnnouncementText" type="text" autocomplete="off" placeholder="输入要测试的播报文案">
+          <button id="previewAnnouncement" class="button" type="button">测试播报</button>
+        </div>
+      </article>
     </section>
 
     <section id="device" class="page" role="tabpanel" aria-labelledby="deviceTab" hidden>
@@ -128,17 +154,25 @@
         <h2 id="deviceTitle">设备维护</h2>
         <span class="badge badge-warning">谨慎操作</span>
       </div>
+      <div class="toolbar">
+        <button id="refreshDevice" class="button primary" type="button">刷新设备状态</button>
+        <span id="serviceRestartStatus" class="refresh-time" role="status">尚未执行维护操作</span>
+      </div>
       <div class="grid">
+        <article class="panel">
+          <h3>网络</h3>
+          <div id="networkSummary" class="summary-list">等待刷新</div>
+        </article>
+        <article class="panel">
+          <h3>摄像头</h3>
+          <div id="cameraSummary" class="summary-list">等待刷新</div>
+        </article>
         <article class="panel">
           <h3>服务控制</h3>
           <div class="button-row">
-            <button type="button" class="command-button">重启人脸服务</button>
-            <button type="button" class="command-button">重启控制台</button>
+            <button type="button" class="command-button" data-service="face">重启人脸服务</button>
+            <button type="button" class="command-button" data-service="web-console">重启控制台</button>
           </div>
-        </article>
-        <article class="panel">
-          <h3>维护队列</h3>
-          <p class="empty-state">暂无待执行维护任务</p>
         </article>
       </div>
     </section>

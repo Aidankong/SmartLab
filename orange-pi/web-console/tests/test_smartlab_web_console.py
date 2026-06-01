@@ -250,6 +250,450 @@ class SmartLabWebConsoleScaffoldTests(unittest.TestCase):
         self.assertIn("aria-label=", js)
         self.assertIn('qs("#annotationQueue")?.addEventListener("click"', js)
 
+    def test_announcements_and_device_task10_markup_exists(self):
+        static_dir = MODULE_PATH.parents[0] / "static"
+        html = (static_dir / "index.html").read_text(encoding="utf-8")
+
+        for element_id in (
+            "adminToken",
+            "defaultKnownText",
+            "strangerEnabled",
+            "strangerText",
+            "personAnnouncements",
+            "announcementStatus",
+            "loadAnnouncements",
+            "saveAnnouncements",
+            "previewAnnouncement",
+            "previewAnnouncementText",
+            "networkSummary",
+            "cameraSummary",
+            "serviceRestartStatus",
+            "refreshDevice",
+        ):
+            self.assertIn(f'id="{element_id}"', html)
+        self.assertIn('type="password"', html)
+        self.assertIn('autocomplete="off"', html)
+        self.assertIn('data-service="face"', html)
+        self.assertIn('data-service="web-console"', html)
+        self.assertNotIn('id="knownAnnouncement"', html)
+        self.assertNotIn('id="strangerAnnouncement"', html)
+        self.assertNotIn("localStorage", html)
+        self.assertNotIn("sessionStorage", html)
+
+    def test_announcements_and_device_task10_js_contract_exists(self):
+        static_dir = MODULE_PATH.parents[0] / "static"
+        js = (static_dir / "app.js").read_text(encoding="utf-8")
+
+        for function_name in (
+            "loadAnnouncements",
+            "renderAnnouncementConfig",
+            "saveAnnouncements",
+            "previewAnnouncement",
+            "restartService",
+            "renderDeviceSummary",
+            "refreshDevice",
+            "adminTokenHeaders",
+            "setAnnouncementStatus",
+            "setServiceRestartStatus",
+        ):
+            self.assertIn(f"function {function_name}(", js)
+        self.assertIn('apiJson("/api/console/announcements"', js)
+        self.assertIn('apiJson("/api/console/announcements/preview"', js)
+        self.assertIn('apiJson("/api/console/service/restart"', js)
+        self.assertIn('"X-SmartLab-Admin-Token"', js)
+        self.assertIn("escapeHtml", js)
+        self.assertNotIn("localStorage", js)
+        self.assertNotIn("sessionStorage", js)
+
+    def test_console_js_renders_announcement_overrides_with_escaping_and_clear_controls(self):
+        app_js = MODULE_PATH.parents[0] / "static" / "app.js"
+        script = f"""
+const fs = require("fs");
+const vm = require("vm");
+
+class Element {{
+  constructor(selector) {{
+    this.selector = selector;
+    this.textContent = "";
+    this.innerHTML = "";
+    this.value = "";
+    this.checked = false;
+    this.className = "";
+    this.hidden = false;
+    this.dataset = {{}};
+    this.listeners = {{}};
+    this.classList = {{ toggle() {{}}, remove() {{}}, add() {{}}, contains() {{ return false; }} }};
+  }}
+  addEventListener(type, listener) {{ this.listeners[type] = listener; }}
+  setAttribute(name, value) {{ this[name] = String(value); }}
+  removeAttribute(name) {{ delete this[name]; }}
+  focus() {{}}
+}}
+
+const elements = new Map();
+function element(selector) {{
+  if (!elements.has(selector)) {{
+    elements.set(selector, new Element(selector));
+  }}
+  return elements.get(selector);
+}}
+
+const context = {{
+  console,
+  Date,
+  JSON,
+  encodeURIComponent,
+  confirm: () => true,
+  document: {{
+    querySelector: element,
+    querySelectorAll: () => [],
+    addEventListener: () => {{}}
+  }}
+}};
+
+vm.createContext(context);
+vm.runInContext(fs.readFileSync({json.dumps(str(app_js))}, "utf8"), context);
+
+vm.runInContext(`
+state.people = [
+  {{ name: "Alice <Admin>", sample_count: 2 }},
+  {{ name: "Bob", greeting: "Hi Bob" }}
+];
+renderAnnouncementConfig({{
+  default_known_text: "Welcome back",
+  stranger_enabled: false,
+  stranger_text: "Unknown visitor",
+  people: {{
+    "Alice <Admin>": {{ enabled: true, text: "Hello <Alice>" }},
+    "Bob": {{ enabled: false, text: "Muted" }}
+  }}
+}});
+`, context);
+
+process.stdout.write(JSON.stringify({{
+  defaultKnownText: element("#defaultKnownText").value,
+  strangerEnabled: element("#strangerEnabled").checked,
+  strangerText: element("#strangerText").value,
+  html: element("#personAnnouncements").innerHTML
+}}));
+"""
+        result = subprocess.run(
+            ["node", "-e", script],
+            check=True,
+            capture_output=True,
+            encoding="utf-8",
+            text=True,
+        )
+        payload = json.loads(result.stdout)
+
+        self.assertEqual(payload["defaultKnownText"], "Welcome back")
+        self.assertFalse(payload["strangerEnabled"])
+        self.assertEqual(payload["strangerText"], "Unknown visitor")
+        self.assertIn("Alice &lt;Admin&gt;", payload["html"])
+        self.assertIn("Hello &lt;Alice&gt;", payload["html"])
+        self.assertIn('data-person-override="Alice &lt;Admin&gt;"', payload["html"])
+        self.assertIn('data-person-announcement="Alice &lt;Admin&gt;"', payload["html"])
+        self.assertIn('data-clear-person-announcement="Alice &lt;Admin&gt;"', payload["html"])
+        self.assertNotIn("Alice <Admin>", payload["html"])
+        self.assertNotIn("Hello <Alice>", payload["html"])
+
+    def test_console_js_save_announcements_posts_payload_and_session_token_header(self):
+        app_js = MODULE_PATH.parents[0] / "static" / "app.js"
+        script = f"""
+const fs = require("fs");
+const vm = require("vm");
+
+class Element {{
+  constructor(selector) {{
+    this.selector = selector;
+    this.textContent = "";
+    this.innerHTML = "";
+    this.value = "";
+    this.checked = false;
+    this.className = "";
+    this.hidden = false;
+    this.dataset = {{}};
+    this.listeners = {{}};
+    this.classList = {{ toggle() {{}}, remove() {{}}, add() {{}}, contains() {{ return false; }} }};
+  }}
+  addEventListener(type, listener) {{ this.listeners[type] = listener; }}
+  setAttribute(name, value) {{ this[name] = String(value); }}
+  removeAttribute(name) {{ delete this[name]; }}
+  focus() {{}}
+}}
+
+const elements = new Map();
+function element(selector) {{
+  if (!elements.has(selector)) {{
+    elements.set(selector, new Element(selector));
+  }}
+  return elements.get(selector);
+}}
+
+element("#defaultKnownText").value = " Welcome ";
+element("#strangerEnabled").checked = true;
+element("#strangerText").value = " Stranger ";
+element("#adminToken").value = "session-secret";
+
+const aliceOverride = new Element("aliceOverride");
+aliceOverride.dataset.personOverride = "Alice";
+aliceOverride.checked = true;
+const aliceInput = new Element("aliceInput");
+aliceInput.dataset.personAnnouncement = "Alice";
+aliceInput.value = " Hi Alice ";
+const bobOverride = new Element("bobOverride");
+bobOverride.dataset.personOverride = "Bob";
+bobOverride.checked = false;
+const bobInput = new Element("bobInput");
+bobInput.dataset.personAnnouncement = "Bob";
+bobInput.value = " Disabled Bob ";
+
+const fetchCalls = [];
+const context = {{
+  console,
+  Date,
+  JSON,
+  encodeURIComponent,
+  confirm: () => true,
+  fetch: async (path, options = {{}}) => {{
+    fetchCalls.push({{ path, headers: options.headers || {{}}, body: options.body || "" }});
+    if (path === "/api/console/announcements") {{
+      return {{ ok: true, status: 200, text: async () => JSON.stringify({{ ok: true, config: {{}} }}) }};
+    }}
+    if (path === "/api/console/faces/people") {{
+      return {{ ok: true, status: 200, text: async () => JSON.stringify({{ ok: true, people: [] }}) }};
+    }}
+    throw new Error(`unexpected path ${{path}}`);
+  }},
+  document: {{
+    querySelector: element,
+    querySelectorAll: (selector) => {{
+      if (selector === "[data-person-announcement]") return [aliceInput, bobInput];
+      if (selector === "[data-person-override]") return [aliceOverride, bobOverride];
+      return [];
+    }},
+    addEventListener: () => {{}}
+  }}
+}};
+
+vm.createContext(context);
+vm.runInContext(fs.readFileSync({json.dumps(str(app_js))}, "utf8"), context);
+
+(async () => {{
+  await context.saveAnnouncements();
+  process.stdout.write(JSON.stringify(fetchCalls));
+}})().catch((error) => {{
+  console.error(error && error.stack ? error.stack : error);
+  process.exit(1);
+}});
+"""
+        result = subprocess.run(
+            ["node", "-e", script],
+            check=True,
+            capture_output=True,
+            encoding="utf-8",
+            text=True,
+        )
+        calls = json.loads(result.stdout)
+        save_call = calls[0]
+        payload = json.loads(save_call["body"])
+
+        self.assertEqual(save_call["path"], "/api/console/announcements")
+        self.assertEqual(save_call["headers"]["X-SmartLab-Admin-Token"], "session-secret")
+        self.assertEqual(payload["default_known_text"], "Welcome")
+        self.assertTrue(payload["stranger_enabled"])
+        self.assertEqual(payload["stranger_text"], "Stranger")
+        self.assertEqual(payload["people"], {"Alice": {"enabled": True, "text": "Hi Alice"}})
+
+    def test_console_js_restart_service_uses_payload_header_and_status_without_token_leak(self):
+        app_js = MODULE_PATH.parents[0] / "static" / "app.js"
+        script = f"""
+const fs = require("fs");
+const vm = require("vm");
+
+class Element {{
+  constructor(selector) {{
+    this.selector = selector;
+    this.textContent = "";
+    this.innerHTML = "";
+    this.value = "";
+    this.checked = false;
+    this.disabled = false;
+    this.className = "";
+    this.hidden = false;
+    this.dataset = {{}};
+    this.listeners = {{}};
+    this.classList = {{ toggle() {{}}, remove() {{}}, add() {{}}, contains() {{ return false; }} }};
+  }}
+  addEventListener(type, listener) {{ this.listeners[type] = listener; }}
+  setAttribute(name, value) {{ this[name] = String(value); }}
+  removeAttribute(name) {{ delete this[name]; }}
+  focus() {{}}
+}}
+
+const elements = new Map();
+function element(selector) {{
+  if (!elements.has(selector)) {{
+    elements.set(selector, new Element(selector));
+  }}
+  return elements.get(selector);
+}}
+
+element("#adminToken").value = "do-not-print";
+const calls = [];
+const context = {{
+  console,
+  Date,
+  JSON,
+  encodeURIComponent,
+  confirm: () => true,
+  fetch: async (path, options = {{}}) => {{
+    calls.push({{ path, headers: options.headers || {{}}, body: options.body || "" }});
+    if (path === "/api/console/service/restart") {{
+      return {{ ok: true, status: 200, text: async () => JSON.stringify({{ ok: true, code: "scheduled" }}) }};
+    }}
+    if (path === "/api/console/health") {{
+      return {{ ok: true, status: 200, text: async () => JSON.stringify({{ ok: true, orange_pi: {{}}, face: {{}}, homeassistant: {{}} }}) }};
+    }}
+    throw new Error(`unexpected path ${{path}}`);
+  }},
+  document: {{
+    querySelector: element,
+    querySelectorAll: () => [],
+    addEventListener: () => {{}}
+  }}
+}};
+
+vm.createContext(context);
+vm.runInContext(fs.readFileSync({json.dumps(str(app_js))}, "utf8"), context);
+
+(async () => {{
+  await context.restartService("face");
+  process.stdout.write(JSON.stringify({{
+    calls,
+    statusText: element("#serviceRestartStatus").textContent
+  }}));
+}})().catch((error) => {{
+  console.error(error && error.stack ? error.stack : error);
+  process.exit(1);
+}});
+"""
+        result = subprocess.run(
+            ["node", "-e", script],
+            check=True,
+            capture_output=True,
+            encoding="utf-8",
+            text=True,
+        )
+        payload = json.loads(result.stdout)
+        restart_call = payload["calls"][0]
+
+        self.assertEqual(restart_call["path"], "/api/console/service/restart")
+        self.assertEqual(restart_call["headers"]["X-SmartLab-Admin-Token"], "do-not-print")
+        self.assertEqual(json.loads(restart_call["body"]), {"service": "face"})
+        self.assertNotIn("do-not-print", payload["statusText"])
+
+    def test_console_js_renders_device_summary_from_health_payload(self):
+        app_js = MODULE_PATH.parents[0] / "static" / "app.js"
+        script = f"""
+const fs = require("fs");
+const vm = require("vm");
+
+class Element {{
+  constructor(selector) {{
+    this.selector = selector;
+    this.textContent = "";
+    this.innerHTML = "";
+    this.value = "";
+    this.checked = false;
+    this.className = "";
+    this.hidden = false;
+    this.dataset = {{}};
+    this.classList = {{ toggle() {{}}, remove() {{}}, add() {{}}, contains() {{ return false; }} }};
+  }}
+  addEventListener() {{}}
+  setAttribute(name, value) {{ this[name] = String(value); }}
+  removeAttribute(name) {{ delete this[name]; }}
+  focus() {{}}
+}}
+
+const elements = new Map();
+function element(selector) {{
+  if (!elements.has(selector)) {{
+    elements.set(selector, new Element(selector));
+  }}
+  return elements.get(selector);
+}}
+
+const context = {{
+  console,
+  Date,
+  JSON,
+  encodeURIComponent,
+  confirm: () => true,
+  document: {{
+    querySelector: element,
+    querySelectorAll: () => [],
+    addEventListener: () => {{}}
+  }}
+}};
+
+vm.createContext(context);
+vm.runInContext(fs.readFileSync({json.dumps(str(app_js))}, "utf8"), context);
+
+vm.runInContext(`
+renderDeviceSummary({{
+  orange_pi: {{ status: "ok", ip: "192.168.10.55", uptime: "up 4 hours" }},
+  face: {{ status: "degraded", camera_status: "connected", camera_fps: 5, detector: {{ backend: "<opencv>" }} }},
+  homeassistant: {{ status: "ok" }}
+}});
+`, context);
+
+process.stdout.write(JSON.stringify({{
+  networkHtml: element("#networkSummary").innerHTML,
+  cameraHtml: element("#cameraSummary").innerHTML
+}}));
+"""
+        result = subprocess.run(
+            ["node", "-e", script],
+            check=True,
+            capture_output=True,
+            encoding="utf-8",
+            text=True,
+        )
+        payload = json.loads(result.stdout)
+
+        self.assertIn("192.168.10.55", payload["networkHtml"])
+        self.assertIn("ok", payload["networkHtml"])
+        self.assertIn("5 FPS", payload["cameraHtml"])
+        self.assertIn("connected", payload["cameraHtml"])
+        self.assertIn("&lt;opencv&gt;", payload["cameraHtml"])
+
+    def test_handler_routes_singular_service_restart_payload(self):
+        calls = []
+        config = self.mod.ConsoleConfig(admin_token="secret-token")
+        original_restart = self.mod.restart_console_service
+        self.mod.restart_console_service = (
+            lambda name: calls.append(name) or {"ok": True, "code": "ok"}
+        )
+        try:
+            response = self._request_from_handler(
+                config,
+                "POST",
+                "/api/console/service/restart",
+                body=json.dumps({"service": "face"}).encode("utf-8"),
+                headers={
+                    "Content-Type": "application/json",
+                    "X-SmartLab-Admin-Token": "secret-token",
+                },
+                client_address=("192.0.2.10", 43000),
+            )
+        finally:
+            self.mod.restart_console_service = original_restart
+
+        self.assertEqual(response["status"], 200)
+        self.assertEqual(calls, ["face"])
+
     def test_console_js_face_filter_updates_aria_pressed(self):
         app_js = MODULE_PATH.parents[0] / "static" / "app.js"
         script = f"""
