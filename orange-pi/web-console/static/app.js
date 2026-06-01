@@ -421,6 +421,15 @@ function queueAnnotation(action) {
   renderQueue();
 }
 
+function removeQueuedAnnotation(index) {
+  const itemIndex = Number(index);
+  if (!Number.isInteger(itemIndex) || itemIndex < 0 || itemIndex >= state.queue.length) {
+    return;
+  }
+  state.queue.splice(itemIndex, 1);
+  renderQueue();
+}
+
 function renderQueue(message = "") {
   const container = qs("#annotationQueue");
   if (!container) {
@@ -436,9 +445,11 @@ function renderQueue(message = "") {
   container.innerHTML = messageHtml + state.queue
     .map((item, index) => {
       const person = item.person ? ` · ${item.person}` : "";
+      const label = `移除队列项 ${index + 1}: ${item.event_id}`;
       return `
         <div class="queue-item">
-          ${index + 1}. ${escapeHtml(item.event_id)} · ${escapeHtml(item.action)}${escapeHtml(person)}
+          <span>${index + 1}. ${escapeHtml(item.event_id)} · ${escapeHtml(item.action)}${escapeHtml(person)}</span>
+          <button type="button" class="queue-remove" data-remove-queue-item="${index}" aria-label="${escapeHtml(label)}">移除</button>
         </div>
       `;
     })
@@ -541,6 +552,13 @@ document.addEventListener("DOMContentLoaded", () => {
   qs("#clearQueue")?.addEventListener("click", () => {
     state.queue = [];
     renderQueue();
+  });
+  qs("#annotationQueue")?.addEventListener("click", (event) => {
+    const button = event.target.closest("[data-remove-queue-item]");
+    if (!button) {
+      return;
+    }
+    removeQueuedAnnotation(button.dataset.removeQueueItem);
   });
   refreshHealth();
 });

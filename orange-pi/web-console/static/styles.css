@@ -305,6 +305,29 @@ main {
   overflow-wrap: anywhere;
 }
 
+.queue-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.queue-remove {
+  flex: 0 0 auto;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: var(--surface);
+  color: var(--danger);
+  cursor: pointer;
+  font: inherit;
+  padding: 4px 8px;
+}
+
+.queue-remove:hover,
+.queue-remove:focus-visible {
+  border-color: var(--danger);
+}
+
 .face-preview {
   display: grid;
   gap: 12px;

@@ -108,6 +108,9 @@ class SmartLabWebConsoleScaffoldTests(unittest.TestCase):
             self.assertIn(f'aria-labelledby="{tab_id}"', html)
         self.assertIn('data-tab="overview" aria-selected="true"', html)
         self.assertIn('data-tab="faces" aria-selected="false"', html)
+        self.assertIn('id="facesTab" type="button" data-tab="faces"', html)
+        self.assertIn(">人脸标注</button>", html)
+        self.assertNotIn(">人脸事件</button>", html)
         self.assertIn('id="faces" class="page" role="tabpanel"', html)
         self.assertIn("hidden", html)
 
@@ -221,6 +224,7 @@ class SmartLabWebConsoleScaffoldTests(unittest.TestCase):
             "renderEvents",
             "selectFaceEvent",
             "queueAnnotation",
+            "removeQueuedAnnotation",
             "renderQueue",
             "refreshFaces",
             "applyQueue",
@@ -237,6 +241,82 @@ class SmartLabWebConsoleScaffoldTests(unittest.TestCase):
         self.assertIn('qsa("[data-action]")', js)
         self.assertIn('qs("#applyQueue")', js)
         self.assertIn('qs("#clearQueue")', js)
+        self.assertIn('data-remove-queue-item="${index}"', js)
+        self.assertIn("aria-label=", js)
+        self.assertIn('qs("#annotationQueue")?.addEventListener("click"', js)
+
+    def test_console_js_can_remove_pending_annotation_item(self):
+        app_js = MODULE_PATH.parents[0] / "static" / "app.js"
+        script = f"""
+const fs = require("fs");
+const vm = require("vm");
+
+class Element {{
+  constructor(selector) {{
+    this.selector = selector;
+    this.textContent = "";
+    this.innerHTML = "";
+    this.className = "";
+    this.value = "";
+    this.dataset = {{}};
+    this.classList = {{ toggle() {{}}, remove() {{}}, add() {{}} }};
+  }}
+  addEventListener() {{}}
+  setAttribute(name, value) {{ this[name] = value; }}
+  focus() {{}}
+}}
+
+const elements = new Map();
+function element(selector) {{
+  if (!elements.has(selector)) {{
+    elements.set(selector, new Element(selector));
+  }}
+  return elements.get(selector);
+}}
+
+const context = {{
+  console,
+  Date,
+  JSON,
+  encodeURIComponent,
+  document: {{
+    querySelector: element,
+    querySelectorAll: () => [],
+    addEventListener: () => {{}}
+  }}
+}};
+
+vm.createContext(context);
+vm.runInContext(fs.readFileSync({json.dumps(str(app_js))}, "utf8"), context);
+
+vm.runInContext(`
+state.queue = [
+  {{ event_id: "evt-1", action: "keep_unknown" }},
+  {{ event_id: "evt-2", action: "delete_event" }}
+];
+renderQueue();
+removeQueuedAnnotation(0);
+`, context);
+
+process.stdout.write(JSON.stringify({{
+  queue: vm.runInContext("state.queue", context),
+  queueHtml: element("#annotationQueue").innerHTML
+}}));
+"""
+        result = subprocess.run(
+            ["node", "-e", script],
+            check=True,
+            capture_output=True,
+            encoding="utf-8",
+            text=True,
+        )
+        payload = json.loads(result.stdout)
+
+        self.assertEqual(payload["queue"], [{"event_id": "evt-2", "action": "delete_event"}])
+        self.assertIn('data-remove-queue-item="0"', payload["queueHtml"])
+        self.assertIn("aria-label=", payload["queueHtml"])
+        self.assertNotIn("evt-1", payload["queueHtml"])
+        self.assertIn("evt-2", payload["queueHtml"])
 
     def test_console_js_faces_queue_partial_failures_and_escapes_values(self):
         app_js = MODULE_PATH.parents[0] / "static" / "app.js"
