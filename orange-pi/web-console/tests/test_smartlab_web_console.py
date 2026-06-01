@@ -189,6 +189,7 @@ class SmartLabWebConsoleScaffoldTests(unittest.TestCase):
         self.assertIn('id="newPerson"', html)
         for action, label in (
             ("assign_existing", "归入已有"),
+            ("reassign", "重新归属"),
             ("create_person", "新建人员"),
             ("keep_unknown", "保持未知"),
             ("mark_false_positive", "标为误检"),
@@ -469,7 +470,7 @@ filterButton.classList = {{
   add() {{}}
 }};
 
-const actionButtons = ["assign_existing", "create_person", "keep_unknown", "mark_false_positive", "delete_event"].map((action) => {{
+const actionButtons = ["assign_existing", "reassign", "create_person", "keep_unknown", "mark_false_positive", "delete_event"].map((action) => {{
   const button = new Element(action);
   button.dataset.action = action;
   return button;
@@ -926,6 +927,93 @@ vm.runInContext(fs.readFileSync({json.dumps(str(app_js))}, "utf8"), context);
         self.assertEqual(
             payload,
             {"items": [{"event_id": "evt-known", "action": "reassign", "person": "person-2"}]},
+        )
+
+    def test_console_js_explicit_reassign_action_posts_selected_person(self):
+        app_js = MODULE_PATH.parents[0] / "static" / "app.js"
+        script = f"""
+const fs = require("fs");
+const vm = require("vm");
+
+class Element {{
+  constructor(selector) {{
+    this.selector = selector;
+    this.textContent = "";
+    this.innerHTML = "";
+    this.className = "";
+    this.value = "";
+    this.dataset = {{}};
+    this.classList = {{ toggle() {{}}, remove() {{}}, add() {{}} }};
+  }}
+  addEventListener() {{}}
+  setAttribute(name, value) {{ this[name] = value; }}
+  focus() {{}}
+}}
+
+const elements = new Map();
+function element(selector) {{
+  if (!elements.has(selector)) {{
+    elements.set(selector, new Element(selector));
+  }}
+  return elements.get(selector);
+}}
+element("#existingPerson").value = "person-9";
+
+let applyBody = "";
+const context = {{
+  console,
+  Date,
+  JSON,
+  encodeURIComponent,
+  fetch: async (path, options = {{}}) => {{
+    if (path === "/api/console/faces/annotations/apply") {{
+      applyBody = options.body;
+      return {{
+        ok: true,
+        status: 200,
+        text: async () => JSON.stringify({{
+          ok: true,
+          results: [{{ event_id: "evt-unknown", action: "reassign", status: "applied" }}]
+        }})
+      }};
+    }}
+    if (path === "/api/console/faces/events?status=unknown&limit=50" || path === "/api/console/faces/people") {{
+      return {{ ok: true, status: 200, text: async () => JSON.stringify({{ ok: true, events: [], people: [] }}) }};
+    }}
+    throw new Error(`unexpected path ${{path}}`);
+  }},
+  document: {{
+    querySelector: element,
+    querySelectorAll: () => [],
+    addEventListener: () => {{}}
+  }}
+}};
+
+vm.createContext(context);
+vm.runInContext(fs.readFileSync({json.dumps(str(app_js))}, "utf8"), context);
+
+(async () => {{
+  vm.runInContext('state.events = [{{ event_id: "evt-unknown", status: "unknown" }}]; state.selectedEventId = "evt-unknown";', context);
+  context.queueAnnotation("reassign");
+  await context.applyQueue();
+  process.stdout.write(applyBody);
+}})().catch((error) => {{
+  console.error(error && error.stack ? error.stack : error);
+  process.exit(1);
+}});
+"""
+        result = subprocess.run(
+            ["node", "-e", script],
+            check=True,
+            capture_output=True,
+            encoding="utf-8",
+            text=True,
+        )
+        payload = json.loads(result.stdout)
+
+        self.assertEqual(
+            payload,
+            {"items": [{"event_id": "evt-unknown", "action": "reassign", "person": "person-9"}]},
         )
 
     def test_console_js_renders_degraded_payloads_and_escapes_values(self):

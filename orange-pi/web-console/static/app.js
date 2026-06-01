@@ -393,13 +393,13 @@ function queueAnnotation(action) {
   }
 
   let person = "";
-  if (action === "assign_existing") {
+  if (action === "assign_existing" || action === "reassign") {
     person = qs("#existingPerson")?.value.trim() || "";
     if (!person) {
       renderQueue("请选择已有人员");
       return;
     }
-    if (isAssignedFaceEvent(event)) {
+    if (action === "assign_existing" && isAssignedFaceEvent(event)) {
       action = "reassign";
     }
   } else if (action === "create_person") {
