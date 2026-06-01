@@ -387,6 +387,272 @@ vm.runInContext(fs.readFileSync({json.dumps(str(app_js))}, "utf8"), context);
         self.assertIn("/api/console/faces/events/evt%201%2F%3Cx%3E/image", payload["previewHtml"])
         self.assertEqual(payload["queue"], [{"event_id": "missing", "action": "delete_event"}])
 
+    def test_console_js_refresh_clears_stale_face_preview(self):
+        app_js = MODULE_PATH.parents[0] / "static" / "app.js"
+        script = f"""
+const fs = require("fs");
+const vm = require("vm");
+
+class Element {{
+  constructor(selector) {{
+    this.selector = selector;
+    this.textContent = "";
+    this.innerHTML = "";
+    this.className = "";
+    this.value = "";
+    this.dataset = {{}};
+    this.classList = {{ contains: () => true, toggle() {{}}, remove() {{}}, add() {{}} }};
+  }}
+  addEventListener() {{}}
+  setAttribute(name, value) {{ this[name] = value; }}
+  focus() {{}}
+}}
+
+const elements = new Map();
+function element(selector) {{
+  if (!elements.has(selector)) {{
+    elements.set(selector, new Element(selector));
+  }}
+  return elements.get(selector);
+}}
+
+let eventLoads = 0;
+const filterButton = new Element("filter");
+filterButton.dataset.status = "unknown";
+const context = {{
+  console,
+  Date,
+  JSON,
+  encodeURIComponent,
+  fetch: async (path) => {{
+    if (path === "/api/console/faces/events?status=unknown&limit=50") {{
+      eventLoads += 1;
+      return {{
+        ok: true,
+        status: 200,
+        text: async () => JSON.stringify({{
+          ok: true,
+          events: eventLoads === 1
+            ? [{{ event_id: "old-event", status: "unknown", person: "Old Person" }}]
+            : [{{ event_id: "new-event", status: "unknown", person: "New Person" }}]
+        }})
+      }};
+    }}
+    if (path === "/api/console/faces/people") {{
+      return {{
+        ok: true,
+        status: 200,
+        text: async () => JSON.stringify({{ ok: true, people: [] }})
+      }};
+    }}
+    throw new Error(`unexpected path ${{path}}`);
+  }},
+  document: {{
+    querySelector: element,
+    querySelectorAll: (selector) => selector === "#faceFilters [data-status]" ? [filterButton] : [],
+    addEventListener: () => {{}}
+  }}
+}};
+
+vm.createContext(context);
+vm.runInContext(fs.readFileSync({json.dumps(str(app_js))}, "utf8"), context);
+
+(async () => {{
+  await context.refreshFaces();
+  context.selectFaceEvent("old-event");
+  const staleHtml = element("#facePreview").innerHTML;
+  await context.refreshFaces();
+  process.stdout.write(JSON.stringify({{
+    selectedEventId: vm.runInContext("state.selectedEventId", context),
+    previewClass: element("#facePreview").className,
+    previewText: element("#facePreview").textContent,
+    staleHtml
+  }}));
+}})().catch((error) => {{
+  console.error(error && error.stack ? error.stack : error);
+  process.exit(1);
+}});
+"""
+        result = subprocess.run(
+            ["node", "-e", script],
+            check=True,
+            capture_output=True,
+            encoding="utf-8",
+            text=True,
+        )
+        payload = json.loads(result.stdout)
+
+        self.assertIsNone(payload["selectedEventId"])
+        self.assertEqual(payload["previewClass"], "face-preview empty-state")
+        self.assertTrue(payload["previewText"])
+        self.assertIn("old-event", payload["staleHtml"])
+
+    def test_console_js_apply_reports_degraded_payload_without_results(self):
+        app_js = MODULE_PATH.parents[0] / "static" / "app.js"
+        script = f"""
+const fs = require("fs");
+const vm = require("vm");
+
+class Element {{
+  constructor(selector) {{
+    this.selector = selector;
+    this.textContent = "";
+    this.innerHTML = "";
+    this.className = "";
+    this.value = "";
+    this.dataset = {{}};
+    this.classList = {{ contains: () => true, toggle() {{}}, remove() {{}}, add() {{}} }};
+  }}
+  addEventListener() {{}}
+  setAttribute(name, value) {{ this[name] = value; }}
+  focus() {{}}
+}}
+
+const elements = new Map();
+function element(selector) {{
+  if (!elements.has(selector)) {{
+    elements.set(selector, new Element(selector));
+  }}
+  return elements.get(selector);
+}}
+
+const context = {{
+  console,
+  Date,
+  JSON,
+  encodeURIComponent,
+  fetch: async (path) => {{
+    if (path === "/api/console/faces/annotations/apply") {{
+      return {{
+        ok: true,
+        status: 200,
+        text: async () => JSON.stringify({{ ok: false, error: "backend refused batch" }})
+      }};
+    }}
+    throw new Error(`unexpected path ${{path}}`);
+  }},
+  document: {{
+    querySelector: element,
+    querySelectorAll: () => [],
+    addEventListener: () => {{}}
+  }}
+}};
+
+vm.createContext(context);
+vm.runInContext(fs.readFileSync({json.dumps(str(app_js))}, "utf8"), context);
+
+(async () => {{
+  vm.runInContext('state.queue.push({{ event_id: "evt1", action: "keep_unknown" }})', context);
+  await context.applyQueue();
+  process.stdout.write(JSON.stringify({{
+    queue: vm.runInContext("state.queue", context),
+    queueHtml: element("#annotationQueue").innerHTML,
+    queueText: element("#annotationQueue").textContent
+  }}));
+}})().catch((error) => {{
+  console.error(error && error.stack ? error.stack : error);
+  process.exit(1);
+}});
+"""
+        result = subprocess.run(
+            ["node", "-e", script],
+            check=True,
+            capture_output=True,
+            encoding="utf-8",
+            text=True,
+        )
+        payload = json.loads(result.stdout)
+
+        self.assertEqual(payload["queue"], [{"event_id": "evt1", "action": "keep_unknown"}])
+        self.assertIn("backend refused batch", payload["queueHtml"] + payload["queueText"])
+
+    def test_console_js_existing_person_reassigns_known_events(self):
+        app_js = MODULE_PATH.parents[0] / "static" / "app.js"
+        script = f"""
+const fs = require("fs");
+const vm = require("vm");
+
+class Element {{
+  constructor(selector) {{
+    this.selector = selector;
+    this.textContent = "";
+    this.innerHTML = "";
+    this.className = "";
+    this.value = "";
+    this.dataset = {{}};
+    this.classList = {{ toggle() {{}}, remove() {{}}, add() {{}} }};
+  }}
+  addEventListener() {{}}
+  setAttribute(name, value) {{ this[name] = value; }}
+  focus() {{}}
+}}
+
+const elements = new Map();
+function element(selector) {{
+  if (!elements.has(selector)) {{
+    elements.set(selector, new Element(selector));
+  }}
+  return elements.get(selector);
+}}
+element("#existingPerson").value = "person-2";
+
+let applyBody = "";
+const context = {{
+  console,
+  Date,
+  JSON,
+  encodeURIComponent,
+  fetch: async (path, options = {{}}) => {{
+    if (path === "/api/console/faces/annotations/apply") {{
+      applyBody = options.body;
+      return {{
+        ok: true,
+        status: 200,
+        text: async () => JSON.stringify({{
+          ok: true,
+          results: [{{ event_id: "evt-known", action: "reassign", status: "applied" }}]
+        }})
+      }};
+    }}
+    if (path === "/api/console/faces/events?status=unknown&limit=50" || path === "/api/console/faces/people") {{
+      return {{ ok: true, status: 200, text: async () => JSON.stringify({{ ok: true, events: [], people: [] }}) }};
+    }}
+    throw new Error(`unexpected path ${{path}}`);
+  }},
+  document: {{
+    querySelector: element,
+    querySelectorAll: () => [],
+    addEventListener: () => {{}}
+  }}
+}};
+
+vm.createContext(context);
+vm.runInContext(fs.readFileSync({json.dumps(str(app_js))}, "utf8"), context);
+
+(async () => {{
+  vm.runInContext('state.events = [{{ event_id: "evt-known", status: "known", person: "person-1" }}]; state.selectedEventId = "evt-known";', context);
+  context.queueAnnotation("assign_existing");
+  await context.applyQueue();
+  process.stdout.write(applyBody);
+}})().catch((error) => {{
+  console.error(error && error.stack ? error.stack : error);
+  process.exit(1);
+}});
+"""
+        result = subprocess.run(
+            ["node", "-e", script],
+            check=True,
+            capture_output=True,
+            encoding="utf-8",
+            text=True,
+        )
+        payload = json.loads(result.stdout)
+
+        self.assertEqual(
+            payload,
+            {"items": [{"event_id": "evt-known", "action": "reassign", "person": "person-2"}]},
+        )
+
     def test_console_js_renders_degraded_payloads_and_escapes_values(self):
         app_js = MODULE_PATH.parents[0] / "static" / "app.js"
         script = f"""

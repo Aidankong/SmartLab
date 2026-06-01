@@ -367,6 +367,24 @@ function selectFaceEvent(eventId) {
   `;
 }
 
+function isAssignedFaceEvent(event) {
+  if (!event) {
+    return false;
+  }
+  const status = String(event.status ?? "").toLowerCase();
+  if (["known", "assigned", "recognized"].includes(status)) {
+    return true;
+  }
+  return Boolean(
+    event.person_id ||
+      event.person ||
+      event.person_name ||
+      event.subject ||
+      event.assigned_person ||
+      event.assigned_person_id
+  );
+}
+
 function queueAnnotation(action) {
   const event = selectedEvent();
   if (!event) {
@@ -380,6 +398,9 @@ function queueAnnotation(action) {
     if (!person) {
       renderQueue("请选择已有人员");
       return;
+    }
+    if (isAssignedFaceEvent(event)) {
+      action = "reassign";
     }
   } else if (action === "create_person") {
     person = qs("#newPerson")?.value.trim() || "";
@@ -411,7 +432,8 @@ function renderQueue(message = "") {
     return;
   }
   container.className = "queue-list";
-  container.innerHTML = state.queue
+  const messageHtml = message ? `<div class="queue-message">${escapeHtml(message)}</div>` : "";
+  container.innerHTML = messageHtml + state.queue
     .map((item, index) => {
       const person = item.person ? ` · ${item.person}` : "";
       return `
@@ -442,6 +464,7 @@ async function refreshFaces() {
     state.people = peoplePayload.people || peoplePayload.items || [];
     if (!selectedEvent()) {
       state.selectedEventId = null;
+      selectFaceEvent(null);
     }
     renderPeople();
     renderEvents();
@@ -475,6 +498,8 @@ async function applyQueue() {
     const results = Array.isArray(payload.results) ? payload.results : [];
     if (payload.ok === true && !results.length) {
       state.queue = [];
+    } else if (payload.ok === false && !results.length) {
+      throw new Error(payload.error || "鍚屾澶辫触");
     } else if (results.length) {
       state.queue = items.filter((item) => {
         const result = results.find(
