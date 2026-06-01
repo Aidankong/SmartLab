@@ -7,6 +7,14 @@ const state = {
   selectedEventId: null,
 };
 
+const WEB_ANNOTATION_ACTIONS = new Set([
+  "assign_existing",
+  "create_person",
+  "reassign",
+  "keep_unknown",
+  "delete_event",
+]);
+
 const qs = (selector, root = document) => root.querySelector(selector);
 const qsa = (selector, root = document) =>
   root && root.querySelectorAll ? Array.from(root.querySelectorAll(selector)) : [];
@@ -386,6 +394,11 @@ function isAssignedFaceEvent(event) {
 }
 
 function queueAnnotation(action) {
+  if (!WEB_ANNOTATION_ACTIONS.has(action)) {
+    renderQueue(`Unsupported annotation action: ${action || "unknown"}`);
+    return;
+  }
+
   const event = selectedEvent();
   if (!event) {
     renderQueue("请先选择事件");
