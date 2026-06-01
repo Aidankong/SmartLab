@@ -336,15 +336,16 @@ function renderAnnouncementConfig(config = {}) {
       const hasOverride = Object.prototype.hasOwnProperty.call(personConfig, name);
       const enabled = hasOverride ? Boolean(override.enabled) : false;
       const text = hasOverride ? override.text || "" : personGreeting(person);
+      const escapedName = escapeHtml(name);
       return `
         <div class="person-announcement-row">
-          <strong class="person-name">${escapeHtml(name)}</strong>
+          <strong class="person-name">${escapedName}</strong>
           <label class="checkbox-line">
-            <input type="checkbox" data-person-override="${escapeHtml(name)}" ${enabled ? "checked" : ""}>
+            <input type="checkbox" data-person-override="${escapedName}" aria-label="启用 ${escapedName} 专属播报" ${enabled ? "checked" : ""}>
             <span>启用专属</span>
           </label>
-          <input type="text" data-person-announcement="${escapeHtml(name)}" value="${escapeHtml(text)}" placeholder="留空使用默认文案">
-          <button type="button" class="button" data-clear-person-announcement="${escapeHtml(name)}">清除</button>
+          <input type="text" data-person-announcement="${escapedName}" value="${escapeHtml(text)}" placeholder="留空使用默认文案" aria-label="${escapedName} 专属播报文案">
+          <button type="button" class="button" data-clear-person-announcement="${escapedName}" aria-label="清除 ${escapedName} 专属播报">清除</button>
         </div>
       `;
     })

@@ -275,6 +275,10 @@ class SmartLabWebConsoleScaffoldTests(unittest.TestCase):
         self.assertIn('autocomplete="off"', html)
         self.assertIn('data-service="face"', html)
         self.assertIn('data-service="web-console"', html)
+        self.assertIn(
+            '<label class="field-label" for="previewAnnouncementText">测试播报文案</label>',
+            html,
+        )
         self.assertNotIn('id="knownAnnouncement"', html)
         self.assertNotIn('id="strangerAnnouncement"', html)
         self.assertNotIn("localStorage", html)
@@ -357,7 +361,8 @@ vm.runInContext(fs.readFileSync({json.dumps(str(app_js))}, "utf8"), context);
 vm.runInContext(`
 state.people = [
   {{ name: "Alice <Admin>", sample_count: 2 }},
-  {{ name: "Bob", greeting: "Hi Bob" }}
+  {{ name: "Bob", greeting: "Hi Bob" }},
+  {{ name: "Eve \\\\"Q&A\\\\" <Lead's>", greeting: "Hi Eve" }}
 ];
 renderAnnouncementConfig({{
   default_known_text: "Welcome back",
@@ -365,7 +370,8 @@ renderAnnouncementConfig({{
   stranger_text: "Unknown visitor",
   people: {{
     "Alice <Admin>": {{ enabled: true, text: "Hello <Alice>" }},
-    "Bob": {{ enabled: false, text: "Muted" }}
+    "Bob": {{ enabled: false, text: "Muted" }},
+    "Eve \\\\"Q&A\\\\" <Lead's>": {{ enabled: true, text: "Quote \\\\"check\\\\"" }}
   }}
 }});
 `, context);
@@ -394,6 +400,21 @@ process.stdout.write(JSON.stringify({{
         self.assertIn('data-person-override="Alice &lt;Admin&gt;"', payload["html"])
         self.assertIn('data-person-announcement="Alice &lt;Admin&gt;"', payload["html"])
         self.assertIn('data-clear-person-announcement="Alice &lt;Admin&gt;"', payload["html"])
+        self.assertIn('aria-label="启用 Alice &lt;Admin&gt; 专属播报"', payload["html"])
+        self.assertIn('aria-label="Alice &lt;Admin&gt; 专属播报文案"', payload["html"])
+        self.assertIn('aria-label="清除 Alice &lt;Admin&gt; 专属播报"', payload["html"])
+        self.assertIn(
+            'aria-label="启用 Eve &quot;Q&amp;A&quot; &lt;Lead&#39;s&gt; 专属播报"',
+            payload["html"],
+        )
+        self.assertIn(
+            'aria-label="Eve &quot;Q&amp;A&quot; &lt;Lead&#39;s&gt; 专属播报文案"',
+            payload["html"],
+        )
+        self.assertIn(
+            'aria-label="清除 Eve &quot;Q&amp;A&quot; &lt;Lead&#39;s&gt; 专属播报"',
+            payload["html"],
+        )
         self.assertNotIn("Alice <Admin>", payload["html"])
         self.assertNotIn("Hello <Alice>", payload["html"])
 
