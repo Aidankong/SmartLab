@@ -79,7 +79,7 @@ SECRET_PATTERNS = [
 @dataclass
 class ConsoleConfig:
     host: str = "0.0.0.0"
-    port: int = 8080
+    port: int = 8088
     face_api_base: str = "http://127.0.0.1:5000"
     ha_base: str = "http://127.0.0.1:8123"
     static_dir: Path = DEFAULT_STATIC_DIR
@@ -93,9 +93,9 @@ class ConsoleConfig:
 def config_from_env(environ=None):
     environ = os.environ if environ is None else environ
     try:
-        port = int(environ.get("SMARTLAB_CONSOLE_PORT", "8080"))
+        port = int(environ.get("SMARTLAB_CONSOLE_PORT", "8088"))
     except (TypeError, ValueError):
-        port = 8080
+        port = 8088
     try:
         mqtt_port = int(environ.get("SMARTLAB_MQTT_PORT", "1883"))
     except (TypeError, ValueError):
@@ -105,6 +105,9 @@ def config_from_env(environ=None):
         port=port,
         face_api_base=environ.get("SMARTLAB_FACE_API", "http://127.0.0.1:5000").rstrip("/"),
         ha_base=environ.get("SMARTLAB_HA_BASE", "http://127.0.0.1:8123").rstrip("/"),
+        announcements_path=Path(
+            environ.get("SMARTLAB_ANNOUNCEMENTS_CONFIG", str(DEFAULT_ANNOUNCEMENTS_PATH))
+        ),
         admin_token=environ.get("SMARTLAB_CONSOLE_ADMIN_TOKEN", ""),
         mqtt_host=environ.get("SMARTLAB_MQTT_HOST", "127.0.0.1"),
         mqtt_port=mqtt_port,
@@ -816,7 +819,7 @@ def build_parser():
     parser.add_argument("--face-api", default=config.face_api_base)
     parser.add_argument("--ha-base", default=config.ha_base)
     parser.add_argument("--static-dir", default=str(DEFAULT_STATIC_DIR))
-    parser.add_argument("--announcements", default=str(DEFAULT_ANNOUNCEMENTS_PATH))
+    parser.add_argument("--announcements", default=str(config.announcements_path))
     parser.add_argument("--admin-token", default=config.admin_token)
     parser.add_argument("--mqtt-host", default=config.mqtt_host)
     parser.add_argument("--mqtt-port", type=int, default=config.mqtt_port)

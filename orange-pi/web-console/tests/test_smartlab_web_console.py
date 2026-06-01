@@ -16,6 +16,7 @@ SMARTLAB_ENV_KEYS = (
     "SMARTLAB_CONSOLE_PORT",
     "SMARTLAB_FACE_API",
     "SMARTLAB_HA_BASE",
+    "SMARTLAB_ANNOUNCEMENTS_CONFIG",
     "SMARTLAB_CONSOLE_ADMIN_TOKEN",
     "SMARTLAB_MQTT_HOST",
     "SMARTLAB_MQTT_PORT",
@@ -2117,7 +2118,7 @@ vm.runInContext(fs.readFileSync({json.dumps(str(app_js))}, "utf8"), context);
         config = self.mod.ConsoleConfig()
 
         self.assertEqual(config.host, "0.0.0.0")
-        self.assertEqual(config.port, 8080)
+        self.assertEqual(config.port, 8088)
         self.assertEqual(config.face_api_base, "http://127.0.0.1:5000")
         self.assertEqual(config.ha_base, "http://127.0.0.1:8123")
         self.assertEqual(config.static_dir, self.mod.DEFAULT_STATIC_DIR)
@@ -2130,6 +2131,7 @@ vm.runInContext(fs.readFileSync({json.dumps(str(app_js))}, "utf8"), context);
                 "SMARTLAB_CONSOLE_PORT": "9090",
                 "SMARTLAB_FACE_API": "http://face.local:5000/",
                 "SMARTLAB_HA_BASE": "http://ha.local:8123/",
+                "SMARTLAB_ANNOUNCEMENTS_CONFIG": "/tmp/announcements.json",
                 "SMARTLAB_CONSOLE_ADMIN_TOKEN": "secret-token",
                 "SMARTLAB_MQTT_HOST": "mqtt.local",
                 "SMARTLAB_MQTT_PORT": "1884",
@@ -2141,6 +2143,7 @@ vm.runInContext(fs.readFileSync({json.dumps(str(app_js))}, "utf8"), context);
         self.assertEqual(config.port, 9090)
         self.assertEqual(config.face_api_base, "http://face.local:5000")
         self.assertEqual(config.ha_base, "http://ha.local:8123")
+        self.assertEqual(config.announcements_path, Path("/tmp/announcements.json"))
         self.assertEqual(config.admin_token, "secret-token")
         self.assertEqual(config.mqtt_host, "mqtt.local")
         self.assertEqual(config.mqtt_port, 1884)
@@ -2151,7 +2154,79 @@ vm.runInContext(fs.readFileSync({json.dumps(str(app_js))}, "utf8"), context);
 
         config = mod.config_from_env({"SMARTLAB_CONSOLE_PORT": "not-a-number"})
 
-        self.assertEqual(config.port, 8080)
+        self.assertEqual(config.port, 8088)
+
+    def test_systemd_unit_exposes_safe_defaults_without_committed_token(self):
+        service = (MODULE_PATH.parents[0] / "smartlab-web-console.service").read_text(
+            encoding="utf-8"
+        )
+
+        self.assertIn("WorkingDirectory=/opt/smartlab-web-console", service)
+        self.assertIn(
+            "ExecStart=/usr/bin/python3 /opt/smartlab-web-console/smartlab_web_console.py",
+            service,
+        )
+        self.assertIn("Environment=SMARTLAB_CONSOLE_HOST=0.0.0.0", service)
+        self.assertIn("Environment=SMARTLAB_CONSOLE_PORT=8088", service)
+        self.assertIn("Environment=SMARTLAB_FACE_API=http://127.0.0.1:5000", service)
+        self.assertIn("Environment=SMARTLAB_HA_BASE=http://127.0.0.1:8123", service)
+        self.assertIn(
+            "Environment=SMARTLAB_ANNOUNCEMENTS_CONFIG=/etc/smartlab/announcements.json",
+            service,
+        )
+        self.assertIn("EnvironmentFile=-/etc/smartlab/web-console.env", service)
+        self.assertIn("Restart=on-failure", service)
+        self.assertIn("NoNewPrivileges=true", service)
+        self.assertNotIn("SMARTLAB_CONSOLE_ADMIN_TOKEN=", service)
+        self.assertNotIn("secret", service.lower())
+
+    def test_windows_shortcut_helper_defaults_to_orange_pi_console_without_secrets(self):
+        script = Path("tools/create_smartlab_web_shortcut.ps1").read_text(
+            encoding="utf-8"
+        )
+
+        self.assertIn('param(', script)
+        self.assertIn('"http://192.168.10.55:8088/"', script)
+        self.assertIn('"SmartLab Web Console"', script)
+        self.assertIn('"SmartLab 控制台"', script)
+        self.assertIn('GetFolderPath("Desktop")', script)
+        self.assertIn(".url", script)
+        self.assertIn("Set-Content", script)
+        self.assertNotIn("SMARTLAB_CONSOLE_ADMIN_TOKEN", script)
+        self.assertNotIn("token", script.lower())
+        self.assertNotIn("password", script.lower())
+
+    def test_orange_pi_docs_cover_web_console_deployment_and_secret_hygiene(self):
+        docs = Path("docs/hardware/orange-pi-face-hub.md").read_text(encoding="utf-8")
+
+        for text in (
+            "SmartLab Web Console",
+            "/opt/smartlab-web-console",
+            "smartlab-web-console.service",
+            "/etc/smartlab/web-console.env",
+            "SMARTLAB_CONSOLE_ADMIN_TOKEN",
+            "http://192.168.10.55:8088/",
+            "http://127.0.0.1:8123",
+            "http://127.0.0.1:5000",
+            "/etc/smartlab/announcements.json",
+            "5 FPS",
+            "journalctl -u smartlab-web-console",
+            "Do not commit face photos, embeddings, cache files, diagnostics exports, or tokens",
+        ):
+            self.assertIn(text, docs)
+
+    def test_gitignore_covers_local_web_console_artifacts(self):
+        ignore = Path(".gitignore").read_text(encoding="utf-8")
+
+        for pattern in (
+            "face-review-cache/",
+            "*.face-review.json",
+            "web-console-cache/",
+            "web-console-diagnostics/",
+            "smartlab-web-console-*.json",
+            "*.web-console.log",
+        ):
+            self.assertIn(pattern, ignore)
 
     def test_redact_secrets_masks_password_token_and_authorization(self):
         value = "wifi password=11223344 token abc Authorization: Bearer secret"

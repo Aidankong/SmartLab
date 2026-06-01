@@ -22,8 +22,12 @@ serial-logs/
 diagnostics/
 face-review-cache/
 face-review-exports/
+web-console-cache/
+web-console-diagnostics/
 *.serial.log
+*.web-console.log
 smartlab-serial-*.json
+smartlab-web-console-*.json
 *.face-review.json
 
 # Official vendor downloads/manual bundles
