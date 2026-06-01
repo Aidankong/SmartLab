@@ -180,6 +180,16 @@ def console_list_people(config, fetcher=fetch_json):
     return fetcher(_face_url(config, "/api/faces/people"), timeout=6)
 
 
+WEB_ANNOTATION_ACTIONS = {
+    "assign_existing",
+    "create_person",
+    "reassign",
+    "keep_unknown",
+    "delete_event",
+}
+WEB_ANNOTATION_PERSON_ACTIONS = {"assign_existing", "create_person", "reassign"}
+
+
 def _normalize_annotation_items(items):
     if not isinstance(items, (list, tuple)):
         raise ValueError("annotation items must be a list or tuple of mappings")
@@ -187,7 +197,18 @@ def _normalize_annotation_items(items):
     for index, item in enumerate(items):
         if not isinstance(item, Mapping):
             raise ValueError(f"annotation item {index} must be a mapping")
-        normalized.append(dict(item))
+        normalized_item = dict(item)
+        event_id = normalized_item.get("event_id")
+        if event_id is None or not str(event_id).strip():
+            raise ValueError(f"annotation item {index} missing event_id")
+        action = normalized_item.get("action")
+        if action not in WEB_ANNOTATION_ACTIONS:
+            raise ValueError(f"annotation item {index} has unsupported action")
+        if action in WEB_ANNOTATION_PERSON_ACTIONS:
+            person = normalized_item.get("person")
+            if person is None or not str(person).strip():
+                raise ValueError(f"annotation item {index} missing person")
+        normalized.append(normalized_item)
     return normalized
 
 

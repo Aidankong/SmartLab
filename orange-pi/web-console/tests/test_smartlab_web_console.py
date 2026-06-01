@@ -2118,6 +2118,57 @@ vm.runInContext(fs.readFileSync({json.dumps(str(app_js))}, "utf8"), context);
                         config, items, fetcher=fake_fetch
                     )
 
+    def test_face_proxy_annotation_items_reject_invalid_actions_before_post(self):
+        config = self.mod.ConsoleConfig(face_api_base="http://face.local:5000")
+
+        def fake_fetch(*args, **kwargs):
+            raise AssertionError("invalid annotation action should not be posted")
+
+        with self.assertRaises(ValueError):
+            self.mod.console_apply_annotations(
+                config,
+                [{"event_id": "evt1", "action": "merge_person"}],
+                fetcher=fake_fetch,
+            )
+        with self.assertRaises(ValueError):
+            self.mod.console_preview_annotations(
+                config,
+                [{"event_id": "evt1", "action": "merge_person"}],
+                fetcher=fake_fetch,
+            )
+
+    def test_face_proxy_annotation_items_reject_missing_event_id_before_post(self):
+        config = self.mod.ConsoleConfig(face_api_base="http://face.local:5000")
+
+        def fake_fetch(*args, **kwargs):
+            raise AssertionError("missing event_id annotation should not be posted")
+
+        for item in (
+            {"action": "keep_unknown"},
+            {"event_id": " ", "action": "keep_unknown"},
+        ):
+            with self.subTest(item=item):
+                with self.assertRaises(ValueError):
+                    self.mod.console_apply_annotations(config, [item], fetcher=fake_fetch)
+                with self.assertRaises(ValueError):
+                    self.mod.console_preview_annotations(config, [item], fetcher=fake_fetch)
+
+    def test_face_proxy_annotation_items_reject_missing_reassign_person_before_post(self):
+        config = self.mod.ConsoleConfig(face_api_base="http://face.local:5000")
+
+        def fake_fetch(*args, **kwargs):
+            raise AssertionError("missing reassign person should not be posted")
+
+        for item in (
+            {"event_id": "evt1", "action": "reassign"},
+            {"event_id": "evt1", "action": "reassign", "person": " "},
+        ):
+            with self.subTest(item=item):
+                with self.assertRaises(ValueError):
+                    self.mod.console_apply_annotations(config, [item], fetcher=fake_fetch)
+                with self.assertRaises(ValueError):
+                    self.mod.console_preview_annotations(config, [item], fetcher=fake_fetch)
+
     def test_face_proxy_annotation_items_accept_mapping_elements(self):
         class AnnotationItem(Mapping):
             def __iter__(self):
@@ -2143,6 +2194,51 @@ vm.runInContext(fs.readFileSync({json.dumps(str(app_js))}, "utf8"), context);
         self.assertEqual(
             calls[0][2],
             {"items": [{"event_id": "evt1", "action": "keep_unknown"}]},
+        )
+
+    def test_face_proxy_annotation_items_accept_delete_event_and_reassign(self):
+        calls = []
+        config = self.mod.ConsoleConfig(face_api_base="http://face.local:5000")
+
+        def fake_fetch(url, method="GET", payload=None, **kwargs):
+            calls.append((url, method, payload))
+            return {"ok": True}
+
+        self.mod.console_preview_annotations(
+            config,
+            [
+                {"event_id": "evt1", "action": "delete_event"},
+                {"event_id": "evt2", "action": "reassign", "person": "person-1"},
+            ],
+            fetcher=fake_fetch,
+        )
+        self.mod.console_apply_annotations(
+            config,
+            [
+                {"event_id": "evt1", "action": "delete_event"},
+                {"event_id": "evt2", "action": "reassign", "person": "person-1"},
+            ],
+            fetcher=fake_fetch,
+        )
+
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(
+            calls[0][2],
+            {
+                "items": [
+                    {"event_id": "evt1", "action": "delete_event"},
+                    {"event_id": "evt2", "action": "reassign", "person": "person-1"},
+                ]
+            },
+        )
+        self.assertEqual(
+            calls[1][2],
+            {
+                "items": [
+                    {"event_id": "evt1", "action": "delete_event"},
+                    {"event_id": "evt2", "action": "reassign", "person": "person-1"},
+                ]
+            },
         )
 
     def test_service_restart_rejects_unknown_service(self):
