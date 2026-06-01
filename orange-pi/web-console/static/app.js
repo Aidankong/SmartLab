@@ -805,6 +805,7 @@ async function applyQueue() {
       "/api/console/faces/annotations/apply",
       {
         method: "POST",
+        headers: adminTokenHeaders(),
         body: JSON.stringify({ items }),
       },
       true

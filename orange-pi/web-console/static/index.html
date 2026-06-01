@@ -17,6 +17,10 @@
       </div>
     </div>
     <div class="status-cluster">
+      <label class="token-field" for="adminToken">
+        <span class="field-label">管理员令牌</span>
+        <input id="adminToken" type="password" autocomplete="off" placeholder="远程维护时填写，留空用于本机">
+      </label>
       <span id="connectionStatus" class="badge badge-muted" role="status">等待连接</span>
       <span id="lastRefresh" class="refresh-time">尚未刷新</span>
     </div>
@@ -110,10 +114,6 @@
         <span id="announcementStatus" class="badge badge-muted" role="status">等待加载</span>
       </div>
       <div class="toolbar">
-        <label class="token-field" for="adminToken">
-          <span class="field-label">管理员令牌</span>
-          <input id="adminToken" type="password" autocomplete="off" placeholder="远程维护时填写，留空用于本机">
-        </label>
         <button id="loadAnnouncements" class="button" type="button">读取配置</button>
         <button id="saveAnnouncements" class="button primary" type="button">保存配置</button>
       </div>

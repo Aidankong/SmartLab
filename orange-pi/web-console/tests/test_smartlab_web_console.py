@@ -203,6 +203,8 @@ class SmartLabWebConsoleScaffoldTests(unittest.TestCase):
         self.assertIn(">同步标注</button>", html)
         self.assertIn('id="clearQueue"', html)
         self.assertIn(">清空队列</button>", html)
+        self.assertIn('for="adminToken"', html)
+        self.assertEqual(html.count('id="adminToken"'), 1)
 
     def test_faces_workbench_css_and_js_contract_exists(self):
         static_dir = MODULE_PATH.parents[0] / "static"
@@ -309,6 +311,107 @@ class SmartLabWebConsoleScaffoldTests(unittest.TestCase):
         self.assertIn("escapeHtml", js)
         self.assertNotIn("localStorage", js)
         self.assertNotIn("sessionStorage", js)
+
+    def test_console_js_apply_queue_posts_session_token_header_without_persistence(self):
+        app_js = MODULE_PATH.parents[0] / "static" / "app.js"
+        script = f"""
+const fs = require("fs");
+const vm = require("vm");
+
+class Element {{
+  constructor(selector) {{
+    this.selector = selector;
+    this.textContent = "";
+    this.innerHTML = "";
+    this.className = "";
+    this.value = "";
+    this.disabled = false;
+    this.dataset = {{}};
+    this.attributes = {{}};
+    this.classList = {{ contains: () => true, toggle() {{}}, remove() {{}}, add() {{}} }};
+  }}
+  addEventListener() {{}}
+  setAttribute(name, value) {{ this.attributes[name] = String(value); }}
+  getAttribute(name) {{ return this.attributes[name]; }}
+  removeAttribute(name) {{ delete this.attributes[name]; }}
+  focus() {{}}
+}}
+
+const elements = new Map();
+function element(selector) {{
+  if (!elements.has(selector)) {{
+    elements.set(selector, new Element(selector));
+  }}
+  return elements.get(selector);
+}}
+
+const calls = [];
+const context = {{
+  console,
+  Date,
+  JSON,
+  encodeURIComponent,
+  localStorage: new Proxy({{}}, {{
+    get() {{ throw new Error("localStorage must not be used"); }},
+    set() {{ throw new Error("localStorage must not be used"); }}
+  }}),
+  sessionStorage: new Proxy({{}}, {{
+    get() {{ throw new Error("sessionStorage must not be used"); }},
+    set() {{ throw new Error("sessionStorage must not be used"); }}
+  }}),
+  fetch: async (path, options = {{}}) => {{
+    calls.push({{ path, headers: options.headers || {{}}, body: options.body || null }});
+    if (path === "/api/console/faces/annotations/apply") {{
+      return {{
+        ok: true,
+        status: 200,
+        text: async () => JSON.stringify({{
+          ok: true,
+          results: [{{ event_id: "evt1", action: "keep_unknown", status: "applied" }}]
+        }})
+      }};
+    }}
+    throw new Error(`unexpected path ${{path}}`);
+  }},
+  document: {{
+    querySelector: element,
+    querySelectorAll: () => [],
+    addEventListener: () => {{}}
+  }}
+}};
+
+vm.createContext(context);
+vm.runInContext(fs.readFileSync({json.dumps(str(app_js))}, "utf8"), context);
+
+(async () => {{
+  element("#adminToken").value = "face-token";
+  vm.runInContext('state.queue = [{{ event_id: "evt1", action: "keep_unknown" }}]', context);
+  await context.applyQueue();
+  process.stdout.write(JSON.stringify({{
+    calls,
+    queue: vm.runInContext("state.queue", context)
+  }}));
+}})().catch((error) => {{
+  console.error(error && error.stack ? error.stack : error);
+  process.exit(1);
+}});
+"""
+        result = subprocess.run(
+            ["node", "-e", script],
+            check=True,
+            capture_output=True,
+            encoding="utf-8",
+            text=True,
+        )
+        payload = json.loads(result.stdout)
+
+        apply_call = next(
+            call for call in payload["calls"] if call["path"] == "/api/console/faces/annotations/apply"
+        )
+        self.assertEqual(apply_call["path"], "/api/console/faces/annotations/apply")
+        self.assertEqual(apply_call["headers"]["X-SmartLab-Admin-Token"], "face-token")
+        self.assertEqual(json.loads(apply_call["body"]), {"items": [{"event_id": "evt1", "action": "keep_unknown"}]})
+        self.assertEqual(payload["queue"], [])
 
     def test_console_js_renders_announcement_overrides_with_escaping_and_clear_controls(self):
         app_js = MODULE_PATH.parents[0] / "static" / "app.js"
@@ -3019,6 +3122,101 @@ vm.runInContext(fs.readFileSync({json.dumps(str(app_js))}, "utf8"), context);
 
         self.assertEqual(response["status"], 200)
         self.assertEqual(calls, [{"enabled": True}])
+
+    def test_handler_rejects_non_loopback_face_annotations_apply_without_token(self):
+        calls = []
+        config = self.mod.ConsoleConfig(admin_token="")
+        original_apply = self.mod.console_apply_annotations
+        self.mod.console_apply_annotations = (
+            lambda _config, items: calls.append(list(items)) or {"ok": True}
+        )
+        try:
+            response = self._request_from_handler(
+                config,
+                "POST",
+                "/api/console/faces/annotations/apply",
+                body=json.dumps({"items": [{"event_id": "evt1", "action": "delete_event"}]}).encode("utf-8"),
+                headers={"Content-Type": "application/json"},
+                client_address=("192.0.2.10", 43000),
+            )
+        finally:
+            self.mod.console_apply_annotations = original_apply
+
+        payload = json.loads(response["body"].decode("utf-8"))
+        self.assertEqual(response["status"], 403)
+        self.assertEqual(payload["code"], "forbidden")
+        self.assertEqual(calls, [])
+
+    def test_handler_rejects_non_loopback_face_annotations_apply_malformed_body_without_token(self):
+        calls = []
+        config = self.mod.ConsoleConfig(admin_token="")
+        original_apply = self.mod.console_apply_annotations
+        self.mod.console_apply_annotations = (
+            lambda _config, items: calls.append(list(items)) or {"ok": True}
+        )
+        try:
+            response = self._request_from_handler(
+                config,
+                "POST",
+                "/api/console/faces/annotations/apply",
+                body=b"{",
+                headers={"Content-Type": "application/json"},
+                client_address=("192.0.2.10", 43000),
+            )
+        finally:
+            self.mod.console_apply_annotations = original_apply
+
+        payload = json.loads(response["body"].decode("utf-8"))
+        self.assertEqual(response["status"], 403)
+        self.assertEqual(payload["code"], "forbidden")
+        self.assertEqual(calls, [])
+
+    def test_handler_allows_non_loopback_face_annotations_apply_with_token(self):
+        calls = []
+        config = self.mod.ConsoleConfig(admin_token="secret-token")
+        original_apply = self.mod.console_apply_annotations
+        self.mod.console_apply_annotations = (
+            lambda _config, items: calls.append(list(items)) or {"ok": True, "results": []}
+        )
+        try:
+            response = self._request_from_handler(
+                config,
+                "POST",
+                "/api/console/faces/annotations/apply",
+                body=json.dumps({"items": [{"event_id": "evt1", "action": "keep_unknown"}]}).encode("utf-8"),
+                headers={
+                    "Content-Type": "application/json",
+                    "X-SmartLab-Admin-Token": "secret-token",
+                },
+                client_address=("192.0.2.10", 43000),
+            )
+        finally:
+            self.mod.console_apply_annotations = original_apply
+
+        self.assertEqual(response["status"], 200)
+        self.assertEqual(calls, [[{"event_id": "evt1", "action": "keep_unknown"}]])
+
+    def test_handler_allows_loopback_face_annotations_apply_without_token(self):
+        calls = []
+        config = self.mod.ConsoleConfig(admin_token="")
+        original_apply = self.mod.console_apply_annotations
+        self.mod.console_apply_annotations = (
+            lambda _config, items: calls.append(list(items)) or {"ok": True, "results": []}
+        )
+        try:
+            response = self._request_from_handler(
+                config,
+                "POST",
+                "/api/console/faces/annotations/apply",
+                body=json.dumps({"items": [{"event_id": "evt1", "action": "keep_unknown"}]}).encode("utf-8"),
+                headers={"Content-Type": "application/json"},
+                client_address=("127.0.0.1", 43000),
+            )
+        finally:
+            self.mod.console_apply_annotations = original_apply
+
+        self.assertEqual(response["status"], 200)
+        self.assertEqual(calls, [[{"event_id": "evt1", "action": "keep_unknown"}]])
 
     def test_handler_routes_announcement_preview_before_save(self):
         calls = []

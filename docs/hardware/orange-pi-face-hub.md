@@ -113,7 +113,7 @@ journalctl -u smartlab-web-console -n 100 --no-pager
 curl http://127.0.0.1:8088/api/console/health
 ```
 
-The web console can request a face service restart and can schedule its own restart. Loopback requests are allowed for maintenance actions. Requests from other LAN clients require an admin token when one is configured.
+The web console can request a face service restart, schedule its own restart, save or preview announcements, and apply face annotation queues. Loopback requests are allowed for maintenance actions. Requests from other LAN clients require an admin token when one is configured.
 
 ### Optional Admin Token
 
@@ -125,7 +125,7 @@ sudo sh -c 'umask 077; printf "%s\n" "SMARTLAB_CONSOLE_ADMIN_TOKEN=replace-with-
 sudo systemctl restart smartlab-web-console
 ```
 
-The browser UI has a session-only admin token field for announcement saves, preview announcements, and service restarts. It is not stored in local storage.
+The browser UI has a shared session-only admin token field for face annotation applies, announcement saves and previews, and service restarts. It is not stored in local storage.
 
 ### Windows Desktop Shortcut
 

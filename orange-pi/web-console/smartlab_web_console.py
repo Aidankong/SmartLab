@@ -722,13 +722,17 @@ def make_handler(config):
                     payload = _json_payload_from_request(self)
                     self.send_json_payload(console_save_announcements(config, payload))
                     return
-                payload = _json_payload_from_request(self)
                 if path == "/api/console/faces/annotations/preview":
+                    payload = _json_payload_from_request(self)
                     self.send_json_payload(
                         console_preview_annotations(config, _items_from_payload(payload))
                     )
                     return
                 if path == "/api/console/faces/annotations/apply":
+                    if not _is_authorized_for_maintenance(config, self.headers, self.client_address):
+                        self.send_api_error("forbidden", code="forbidden", status=403)
+                        return
+                    payload = _json_payload_from_request(self)
                     self.send_json_payload(
                         console_apply_annotations(config, _items_from_payload(payload))
                     )

@@ -172,6 +172,14 @@ main {
   max-width: 420px;
 }
 
+.token-field input {
+  margin-bottom: 0;
+}
+
+.status-cluster .token-field {
+  min-width: 260px;
+}
+
 .faces-toolbar {
   justify-content: space-between;
 }
