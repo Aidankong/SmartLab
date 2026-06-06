@@ -18,12 +18,12 @@ class SerialConsoleTests(unittest.TestCase):
         self.mod = load_module()
 
     def test_extract_json_object_from_shell_output(self):
-        output = "\r\nroot@ATK:/# smartlabctl status --json\r\n{\"ok\": true, \"wifi\": {\"ssid\": \"RoboticLab\"}}\r\nroot@ATK:/# "
+        output = "\r\nroot@ATK:/# smartlabctl status --json\r\n{\"ok\": true, \"wifi\": {\"ssid\": \"ASUS_2.4\"}}\r\nroot@ATK:/# "
 
         parsed = self.mod.extract_json_object(output)
 
         self.assertTrue(parsed["ok"])
-        self.assertEqual(parsed["wifi"]["ssid"], "RoboticLab")
+        self.assertEqual(parsed["wifi"]["ssid"], "ASUS_2.4")
 
     def test_login_prompt_requires_manual_login(self):
         with self.assertRaises(self.mod.LoginRequiredError):
@@ -73,7 +73,7 @@ class SerialConsoleTests(unittest.TestCase):
                 "--poll-interval",
                 "2.5",
                 "--ha-webhook",
-                "http://192.168.10.55:8123/api/webhook/face_detected",
+                "http://192.168.50.55:8123/api/webhook/face_detected",
             ]
         )
         shell = FakeShell()
@@ -98,7 +98,7 @@ class SerialConsoleTests(unittest.TestCase):
                 "--poll-interval",
                 "2.5",
                 "--ha-webhook",
-                "http://192.168.10.55:8123/api/webhook/face_detected",
+                "http://192.168.50.55:8123/api/webhook/face_detected",
             ],
         )
 

@@ -22,7 +22,7 @@ except ImportError:  # Pillow is optional; annotation still works without previe
     ImageTk = None
 
 
-DEFAULT_FACE_API_URL = "http://192.168.10.55:5000"
+DEFAULT_FACE_API_URL = "http://192.168.50.50:5000"
 
 
 def build_wifi_set_parts(ssid, password, ip="", gateway="", dns=""):
@@ -214,11 +214,11 @@ class SmartLabSerialGUI:
         self.status_var = tk.StringVar(value="未连接")
         self.busy_var = tk.StringVar(value="")
 
-        self.ssid_var = tk.StringVar(value="RoboticLab")
+        self.ssid_var = tk.StringVar(value="ASUS_2.4")
         self.password_var = tk.StringVar(value="")
-        self.ip_var = tk.StringVar(value="192.168.10.50/24")
-        self.gateway_var = tk.StringVar(value="192.168.10.1")
-        self.dns_var = tk.StringVar(value="192.168.10.1")
+        self.ip_var = tk.StringVar(value="192.168.50.50/24")
+        self.gateway_var = tk.StringVar(value="192.168.50.1")
+        self.dns_var = tk.StringVar(value="192.168.50.1")
 
         self.sink_volume_var = tk.StringVar(value="130%")
         self.mic_volume_var = tk.StringVar(value="110%")
@@ -231,7 +231,7 @@ class SmartLabSerialGUI:
         self.brightness_max_var = tk.StringVar(value="255")
         self.poll_var = tk.BooleanVar(value=False)
         self.poll_interval_var = tk.StringVar(value="1.0")
-        self.ha_webhook_var = tk.StringVar(value="http://192.168.10.55:8123/api/webhook/face_detected")
+        self.ha_webhook_var = tk.StringVar(value="http://192.168.50.55:8123/api/webhook/face_detected")
         self.known_announcement_var = tk.StringVar(value="欢迎回来")
         self.unknown_announcement_enabled_var = tk.BooleanVar(value=True)
         self.unknown_announcement_var = tk.StringVar(value="注意，检测到陌生人进入实验室")

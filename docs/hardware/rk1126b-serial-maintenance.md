@@ -46,7 +46,7 @@ python tools\smartlab_serial_gui.py --port COM7 --baud 1500000 --command-timeout
 
 ## WiFi 优先维护模式
 
-RK1126B 当前推荐固定地址为 `192.168.10.50/24`，网关为 `192.168.10.1`。只要 1126B 已经连上同一局域网，并且 `smartlab-face` 的 HTTP API 正常，上位机即使没有连接串口，也可以通过默认地址 `http://192.168.10.50:5000` 执行以下操作：
+RK1126B 当前推荐固定地址为 `192.168.50.50/24`，网关为 `192.168.50.1`。只要 1126B 已经连上同一局域网，并且 `smartlab-face` 的 HTTP API 正常，上位机即使没有连接串口，也可以通过默认地址 `http://192.168.50.50:5000` 执行以下操作：
 
 - 读取完整状态：`GET /api/maintenance/status`
 - 查看服务状态：`GET /api/maintenance/service/status?module=all`
@@ -85,7 +85,7 @@ python tools\smartlab_serial_console.py --port COM7 --baud 1500000 wifi-show
 修改 WiFi。密码会隐藏输入，不会写入本仓库或本机日志：
 
 ```powershell
-python tools\smartlab_serial_console.py --port COM7 --baud 1500000 wifi-set --ssid RoboticLab --ip 192.168.10.50/24 --gateway 192.168.10.1 --dns 192.168.10.1
+python tools\smartlab_serial_console.py --port COM7 --baud 1500000 wifi-set --ssid ASUS_2.4 --ip 192.168.50.50/24 --gateway 192.168.50.1 --dns 192.168.50.1
 ```
 
 重启 WiFi：
@@ -113,12 +113,12 @@ python tools\smartlab_serial_console.py --port COM7 --baud 1500000 service resta
 ```sh
 smartlabctl status --json
 smartlabctl wifi show --json
-smartlabctl wifi set --ssid RoboticLab --password '你的密码' --ip 192.168.10.50/24 --gateway 192.168.10.1 --dns 192.168.10.1 --json
+smartlabctl wifi set --ssid ASUS_2.4 --password '你的密码' --ip 192.168.50.50/24 --gateway 192.168.50.1 --dns 192.168.50.1 --json
 smartlabctl wifi restart --json
 smartlabctl service status all --json
 smartlabctl service restart audio --json
 smartlabctl audio set --sink-volume 130% --mic-volume 110% --capture 54 --json
-smartlabctl face set --threshold 0.45 --poll 1 --poll-interval 1.0 --ha-webhook http://192.168.10.55:8123/api/webhook/face_detected --json
+smartlabctl face set --threshold 0.45 --poll 1 --poll-interval 1.0 --ha-webhook http://192.168.50.55:8123/api/webhook/face_detected --json
 smartlabctl face events --status unknown --limit 20 --json
 smartlabctl face people --json
 smartlabctl face announcement show --json
@@ -134,7 +134,7 @@ smartlabctl diag --json
 
 ## 人脸标注救援流程
 
-无线正常时，在图形上位机“人脸管理”页直接使用默认 HTTP 地址 `http://192.168.10.50:5000`。无线异常但串口可用时，先连接串口，上位机会自动降级到 `smartlabctl face ...` 命令。
+无线正常时，在图形上位机“人脸管理”页直接使用默认 HTTP 地址 `http://192.168.50.50:5000`。无线异常但串口可用时，先连接串口，上位机会自动降级到 `smartlabctl face ...` 命令。
 
 推荐流程：
 
@@ -210,7 +210,7 @@ tail -80 /tmp/smartlab-voice.log
 2. 在 PC 上运行 `status`，确认 WiFi、C930e、LF02、人脸服务和系统资源状态。
 3. 如果 WiFi 错误，运行 `wifi-set` 写入新的 SSID、密码、固定 IP 和网关。
 4. 运行 `wifi-restart`，等待输出里出现新的 IP。
-5. 在 PC 上 ping `192.168.10.50`，确认恢复后再使用 SSH。
+5. 在 PC 上 ping `192.168.50.50`，确认恢复后再使用 SSH。
 6. 如果只是音箱、人脸服务或播报桥异常，优先使用 `service restart audio`、`service restart face` 或 `service restart voice`。
 
 ## 文件位置

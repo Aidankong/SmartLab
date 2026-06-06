@@ -49,7 +49,7 @@ class SmartLabFaceClientTests(unittest.TestCase):
     def test_default_http_client_points_to_orange_pi_hub(self):
         client = self.mod.FaceHttpClient("")
 
-        self.assertEqual(client.base_url, "http://192.168.10.55:5000")
+        self.assertEqual(client.base_url, "http://192.168.50.50:5000")
 
     def test_http_client_lists_events_with_status_and_limit(self):
         captured = {}
@@ -89,7 +89,7 @@ class SmartLabFaceClientTests(unittest.TestCase):
         def fake_urlopen(request, timeout):
             captured.append((request.full_url, request.get_method(), request.data))
             if request.full_url.endswith("/api/maintenance/status"):
-                return FakeHttpResponse(b'{"ok":true,"wifi":{"ip":"192.168.10.50/24"}}')
+                return FakeHttpResponse(b'{"ok":true,"wifi":{"ip":"192.168.50.50/24"}}')
             body = json.loads(request.data.decode("utf-8"))
             self.assertEqual(body, {"module": "voice"})
             return FakeHttpResponse(b'{"ok":true,"module":"voice"}')

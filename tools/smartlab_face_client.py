@@ -7,7 +7,7 @@ import urllib.parse
 import urllib.request
 
 
-DEFAULT_FACE_API_BASE = "http://192.168.10.55:5000"
+DEFAULT_FACE_API_BASE = "http://192.168.50.50:5000"
 
 
 class FaceClientError(RuntimeError):

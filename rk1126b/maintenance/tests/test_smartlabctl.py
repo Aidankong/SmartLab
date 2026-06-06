@@ -23,7 +23,7 @@ class SmartLabCtlTests(unittest.TestCase):
 
     def test_sanitize_masks_nested_secrets(self):
         payload = {
-            "wifi": {"ssid": "RoboticLab", "password": "test-password", "psk": "secret"},
+            "wifi": {"ssid": "ASUS_2.4", "password": "test-password", "psk": "secret"},
             "token": "abc123",
             "items": [{"HA_TOKEN": "hidden"}],
         }
@@ -34,7 +34,7 @@ class SmartLabCtlTests(unittest.TestCase):
         self.assertNotIn("test-password", encoded)
         self.assertNotIn("secret", encoded)
         self.assertNotIn("abc123", encoded)
-        self.assertEqual(sanitized["wifi"]["ssid"], "RoboticLab")
+        self.assertEqual(sanitized["wifi"]["ssid"], "ASUS_2.4")
         self.assertEqual(sanitized["wifi"]["password"], "***")
 
     def test_build_wpa_supplicant_config_escapes_values(self):
@@ -48,14 +48,14 @@ class SmartLabCtlTests(unittest.TestCase):
         config = '''
 ctrl_interface=/var/run/wpa_supplicant
 network={
-    ssid="RoboticLab"
+    ssid="ASUS_2.4"
     psk="test-password"
 }
 '''
 
         parsed = self.mod.parse_wifi_config(config)
 
-        self.assertEqual(parsed["ssid"], "RoboticLab")
+        self.assertEqual(parsed["ssid"], "ASUS_2.4")
         self.assertNotIn("password", parsed)
         self.assertNotIn("psk", parsed)
         self.assertNotIn("test-password", json.dumps(parsed))
@@ -112,7 +112,7 @@ network={
                 brightness_max=None,
                 poll=1,
                 poll_interval=2.5,
-                ha_webhook="http://192.168.10.55:8123/api/webhook/face_detected",
+                ha_webhook="http://192.168.50.55:8123/api/webhook/face_detected",
                 ha_token="secret-token",
             )
             restart = self.mod.CommandResult(["restart"], 0, "started", "")
@@ -125,7 +125,7 @@ network={
 
         self.assertEqual(env["FACE_POLL"], "1")
         self.assertEqual(env["POLL_INTERVAL"], "2.5")
-        self.assertEqual(env["HA_WEBHOOK"], "http://192.168.10.55:8123/api/webhook/face_detected")
+        self.assertEqual(env["HA_WEBHOOK"], "http://192.168.50.55:8123/api/webhook/face_detected")
         self.assertEqual(env["HA_TOKEN"], "secret-token")
         self.assertNotIn("secret-token", encoded)
         self.assertIn('"HA_TOKEN": "***"', encoded)

@@ -24,6 +24,7 @@ def load_module():
 
 class FakeCamera:
     device = "/dev/fake"
+    rotate = 0
 
     def read(self):
         return np.zeros((20, 20, 3), dtype=np.uint8)
@@ -37,6 +38,25 @@ class FakeDetector:
 
     def detect(self, _image):
         return [{"box": [0, 0, 80, 80], "confidence": 0.9}]
+
+
+class RecordingDetector:
+    backend = "recording"
+    available = True
+    cascade_path = None
+    yunet_path = None
+
+    def __init__(self, faces_by_call):
+        self.faces_by_call = list(faces_by_call)
+        self.calls = []
+        self.input_sizes = []
+
+    def detect(self, image, input_size=None):
+        self.calls.append(image.shape)
+        self.input_sizes.append(input_size)
+        if not self.faces_by_call:
+            return []
+        return self.faces_by_call.pop(0)
 
 
 class MixedQualityDetector(FakeDetector):
@@ -113,37 +133,42 @@ class FakeCv2ForDetector:
         return np.zeros((height, width, image.shape[2]), dtype=image.dtype)
 
 
+def fake_yunet_face(values=None):
+    return np.array(
+        values
+        or [
+            10.0,
+            100.0,
+            100.0,
+            80.0,
+            15.0,
+            105.0,
+            95.0,
+            105.0,
+            55.0,
+            140.0,
+            30.0,
+            170.0,
+            85.0,
+            170.0,
+            0.93,
+        ],
+        dtype=np.float32,
+    )
+
+
 class FakeYuNet:
-    def __init__(self):
+    def __init__(self, face=None):
         self.input_sizes = []
         self.detect_shapes = []
+        self.face = fake_yunet_face(face)
 
     def setInputSize(self, size):
         self.input_sizes.append(size)
 
     def detect(self, image):
         self.detect_shapes.append(image.shape)
-        face = np.array(
-            [
-                10.0,
-                20.0,
-                100.0,
-                80.0,
-                15.0,
-                25.0,
-                95.0,
-                25.0,
-                55.0,
-                60.0,
-                30.0,
-                90.0,
-                85.0,
-                90.0,
-                0.93,
-            ],
-            dtype=np.float32,
-        )
-        return 1, np.array([face], dtype=np.float32)
+        return 1, np.array([self.face], dtype=np.float32)
 
 
 class FailingYuNet(FakeYuNet):
@@ -214,8 +239,19 @@ class FakeCv2ForTimestamp:
 
 
 class FaceHttpServer:
-    def __init__(self, node, store, data_dir):
-        handler = node.make_handler(FakeCamera(), FakeDetector(), FakeRecognizer(), store, data_dir)
+    def __init__(self, node, store, data_dir, camera=None, env_path=None):
+        self.camera = camera or FakeCamera()
+        if env_path is None:
+            handler = node.make_handler(self.camera, FakeDetector(), FakeRecognizer(), store, data_dir)
+        else:
+            handler = node.make_handler(
+                self.camera,
+                FakeDetector(),
+                FakeRecognizer(),
+                store,
+                data_dir,
+                env_path=env_path,
+            )
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
         self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
 
@@ -388,6 +424,111 @@ class SmartLabFaceNodeTests(unittest.TestCase):
         self.assertFalse(person["announce"])
         self.assertEqual(person["spoken_text"], "")
         self.assertEqual(person["message"], "注意，检测到陌生人")
+
+    def test_roi_planner_detects_static_roi_and_maps_face_to_source(self):
+        node = load_module()
+        image = np.zeros((100, 200, 3), dtype=np.uint8)
+        face = {
+            "box": [10, 5, 30, 25],
+            "confidence": 0.91,
+            "raw": np.array([10, 5, 20, 20, 12, 8, 28, 8, 20, 16, 14, 23, 26, 23, 0.91], dtype=np.float32),
+        }
+        detector = RecordingDetector([[face]])
+        planner = node.FaceRoiPlanner(enabled=True, static_roi=[0.25, 0.2, 0.75, 0.8])
+
+        faces, meta = planner.detect(image, detector)
+
+        self.assertEqual(detector.calls, [(60, 100, 3)])
+        self.assertEqual(meta["mode"], "roi")
+        self.assertEqual(meta["source"], "static")
+        self.assertEqual(meta["roi"], [50, 20, 150, 80])
+        self.assertEqual(faces[0]["box"], [60, 25, 80, 45])
+        np.testing.assert_allclose(
+            faces[0]["raw"][:14],
+            np.array([60, 25, 20, 20, 62, 28, 78, 28, 70, 36, 64, 43, 76, 43], dtype=np.float32),
+        )
+
+    def test_roi_planner_uses_smaller_detector_input_for_roi_candidates(self):
+        node = load_module()
+        image = np.zeros((100, 200, 3), dtype=np.uint8)
+        detector = RecordingDetector([[{"box": [10, 5, 30, 25], "confidence": 0.91}]])
+        planner = node.FaceRoiPlanner(
+            enabled=True,
+            static_roi=[0.25, 0.2, 0.75, 0.8],
+            roi_input_size=(320, 480),
+        )
+
+        planner.detect(image, detector)
+
+        self.assertEqual(detector.input_sizes, [(320, 480)])
+
+    def test_roi_planner_falls_back_to_full_frame_when_roi_has_no_face(self):
+        node = load_module()
+        image = np.zeros((100, 200, 3), dtype=np.uint8)
+        detector = RecordingDetector(
+            [
+                [],
+                [{"box": [90, 40, 120, 80], "confidence": 0.92}],
+            ]
+        )
+        planner = node.FaceRoiPlanner(enabled=True, static_roi=[0.25, 0.2, 0.75, 0.8])
+
+        faces, meta = planner.detect(image, detector)
+
+        self.assertEqual(detector.calls, [(60, 100, 3), (100, 200, 3)])
+        self.assertEqual(meta["mode"], "full_frame")
+        self.assertEqual(meta["candidates"], 2)
+        self.assertEqual(faces[0]["box"], [90, 40, 120, 80])
+
+    def test_recognize_image_reports_roi_detection_metadata(self):
+        node = load_module()
+
+        with tempfile.TemporaryDirectory() as tmp:
+            data_dir = Path(tmp)
+            store = node.FaceStore(data_dir, threshold=0.75)
+            detector = RecordingDetector([[{"box": [10, 5, 70, 55], "confidence": 0.93}]])
+            planner = node.FaceRoiPlanner(enabled=True, static_roi=[0.25, 0.2, 0.75, 0.8])
+
+            result = node.recognize_image(
+                np.zeros((100, 200, 3), dtype=np.uint8),
+                detector,
+                FakeRecognizer(),
+                store,
+                data_dir,
+                roi_planner=planner,
+            )
+
+        self.assertEqual(result["detection"]["mode"], "roi")
+        self.assertEqual(result["detection"]["source"], "static")
+        self.assertEqual(result["recognized"][0]["box"], [60, 25, 120, 75])
+
+    def test_recognize_image_falls_back_when_roi_faces_fail_quality_gate(self):
+        node = load_module()
+
+        with tempfile.TemporaryDirectory() as tmp:
+            data_dir = Path(tmp)
+            store = node.FaceStore(data_dir, threshold=0.75)
+            detector = RecordingDetector(
+                [
+                    [{"box": [10, 5, 15, 10], "confidence": 0.93}],
+                    [{"box": [90, 40, 150, 105], "confidence": 0.94}],
+                ]
+            )
+            planner = node.FaceRoiPlanner(enabled=True, static_roi=[0.25, 0.2, 0.75, 0.8])
+
+            result = node.recognize_image(
+                np.zeros((100, 200, 3), dtype=np.uint8),
+                detector,
+                FakeRecognizer(),
+                store,
+                data_dir,
+                roi_planner=planner,
+            )
+
+        self.assertEqual(detector.calls, [(60, 100, 3), (100, 200, 3)])
+        self.assertEqual(result["detection"]["mode"], "full_frame")
+        self.assertEqual(result["detection"]["source"], "quality_fallback")
+        self.assertEqual(result["recognized"][0]["box"], [90, 40, 150, 105])
 
     def test_announcement_config_prefers_etc_schema_and_keeps_legacy_keys(self):
         node = load_module()
@@ -711,7 +852,60 @@ class SmartLabFaceNodeTests(unittest.TestCase):
         self.assertEqual(body, b"\x01\x02\x03")
         self.assertEqual(len(fake_cv2.texts[0][0]), 19)
 
-    def test_yunet_detector_resizes_to_fixed_input_and_scales_faces_back(self):
+    def test_camera_config_routes_apply_rotation_and_persist_env(self):
+        node = load_module()
+
+        with tempfile.TemporaryDirectory() as tmp:
+            data_dir = Path(tmp)
+            env_path = data_dir / "face.env"
+            env_path.write_text('CAMERA_DEVICE="/dev/video52"\nCAMERA_ROTATE="180"\nFACE_POLL="1"\n', encoding="utf-8")
+            store = node.FaceStore(data_dir, threshold=0.75)
+            camera = FakeCamera()
+            camera.rotate = 180
+
+            with FaceHttpServer(node, store, data_dir, camera=camera, env_path=env_path) as base_url:
+                before = http_json(f"{base_url}/api/camera/config")
+                changed = http_json(f"{base_url}/api/camera/config", {"rotate": 90})
+                after = http_json(f"{base_url}/api/camera/config")
+                health = http_json(f"{base_url}/api/health")
+            env_text = env_path.read_text(encoding="utf-8")
+
+        self.assertTrue(before["ok"])
+        self.assertEqual(before["rotate"], 180)
+        self.assertEqual(before["allowed_rotations"], [0, 90, 180, 270])
+        self.assertTrue(changed["ok"])
+        self.assertEqual(changed["rotate"], 90)
+        self.assertTrue(changed["persisted"])
+        self.assertEqual(after["rotate"], 90)
+        self.assertEqual(health["camera_rotate"], 90)
+        self.assertEqual(camera.rotate, 90)
+        self.assertIn('CAMERA_DEVICE="/dev/video52"', env_text)
+        self.assertIn('CAMERA_ROTATE="90"', env_text)
+        self.assertIn('FACE_POLL="1"', env_text)
+
+    def test_camera_config_rejects_invalid_rotation_without_changing_camera_or_env(self):
+        node = load_module()
+
+        with tempfile.TemporaryDirectory() as tmp:
+            data_dir = Path(tmp)
+            env_path = data_dir / "face.env"
+            env_path.write_text('CAMERA_ROTATE="180"\n', encoding="utf-8")
+            store = node.FaceStore(data_dir, threshold=0.75)
+            camera = FakeCamera()
+            camera.rotate = 180
+
+            with FaceHttpServer(node, store, data_dir, camera=camera, env_path=env_path) as base_url:
+                with self.assertRaises(urllib.error.HTTPError) as raised:
+                    http_json(f"{base_url}/api/camera/config", {"rotate": 45})
+                error = json.loads(raised.exception.read().decode("utf-8"))
+            env_text = env_path.read_text(encoding="utf-8")
+
+        self.assertEqual(raised.exception.code, 400)
+        self.assertIn("camera rotation", error["error"])
+        self.assertEqual(camera.rotate, 180)
+        self.assertEqual(env_text, 'CAMERA_ROTATE="180"\n')
+
+    def test_yunet_detector_letterboxes_to_fixed_input_and_scales_faces_back(self):
         node = load_module()
         fake_cv2 = FakeCv2ForDetector()
         original_cv2 = node.cv2
@@ -725,14 +919,95 @@ class SmartLabFaceNodeTests(unittest.TestCase):
         finally:
             node.cv2 = original_cv2
 
+        self.assertEqual(fake_cv2.resize_calls, [((720, 1280, 3), (640, 360), fake_cv2.INTER_AREA)])
         self.assertEqual(detector.yunet.input_sizes, [(640, 480)])
         self.assertEqual(detector.yunet.detect_shapes, [(480, 640, 3)])
-        self.assertEqual(faces[0]["box"], [20, 30, 220, 150])
+        self.assertEqual(faces[0]["box"], [20, 80, 220, 240])
         np.testing.assert_allclose(
             faces[0]["raw"][:14],
-            np.array([20, 30, 200, 120, 30, 37.5, 190, 37.5, 110, 90, 60, 135, 170, 135], dtype=np.float32),
+            np.array([20, 80, 200, 160, 30, 90, 190, 90, 110, 160, 60, 220, 170, 220], dtype=np.float32),
         )
         self.assertAlmostEqual(faces[0]["confidence"], 0.93, places=2)
+
+    def test_yunet_detector_letterboxes_portrait_input_without_squashing(self):
+        node = load_module()
+        fake_cv2 = FakeCv2ForDetector()
+        original_cv2 = node.cv2
+        node.cv2 = fake_cv2
+        try:
+            detector = node.FaceDetector(input_size=(640, 480))
+            detector.yunet = FakeYuNet(
+                [
+                    200.0,
+                    100.0,
+                    80.0,
+                    100.0,
+                    215.0,
+                    125.0,
+                    265.0,
+                    125.0,
+                    240.0,
+                    160.0,
+                    220.0,
+                    190.0,
+                    260.0,
+                    190.0,
+                    0.91,
+                ]
+            )
+            image = np.zeros((1280, 720, 3), dtype=np.uint8)
+
+            faces = detector.detect(image)
+        finally:
+            node.cv2 = original_cv2
+
+        self.assertEqual(fake_cv2.resize_calls, [((1280, 720, 3), (270, 480), fake_cv2.INTER_AREA)])
+        self.assertEqual(detector.yunet.input_sizes, [(640, 480)])
+        self.assertEqual(detector.yunet.detect_shapes, [(480, 640, 3)])
+        self.assertEqual(faces[0]["box"], [40, 266, 253, 533])
+        np.testing.assert_allclose(
+            faces[0]["raw"][:14],
+            np.array(
+                [
+                    40.0,
+                    266.6667,
+                    213.3333,
+                    266.6667,
+                    80.0,
+                    333.3333,
+                    213.3333,
+                    333.3333,
+                    146.6667,
+                    426.6667,
+                    93.3333,
+                    506.6667,
+                    200.0,
+                    506.6667,
+                ],
+                dtype=np.float32,
+            ),
+            rtol=1e-4,
+        )
+        self.assertAlmostEqual(faces[0]["confidence"], 0.91, places=2)
+
+    def test_yunet_detector_can_override_input_size_per_call(self):
+        node = load_module()
+        fake_cv2 = FakeCv2ForDetector()
+        original_cv2 = node.cv2
+        node.cv2 = fake_cv2
+        try:
+            detector = node.FaceDetector(input_size=(640, 480))
+            detector.yunet = FakeYuNet()
+            image = np.zeros((720, 1280, 3), dtype=np.uint8)
+
+            faces = detector.detect(image, input_size=(320, 240))
+        finally:
+            node.cv2 = original_cv2
+
+        self.assertEqual(fake_cv2.resize_calls, [((720, 1280, 3), (320, 180), fake_cv2.INTER_AREA)])
+        self.assertEqual(detector.yunet.input_sizes, [(320, 240)])
+        self.assertEqual(detector.yunet.detect_shapes, [(240, 320, 3)])
+        self.assertEqual(faces[0]["box"], [40, 280, 440, 600])
 
     def test_yunet_runtime_error_falls_back_to_cascade_detector(self):
         node = load_module()
@@ -996,7 +1271,7 @@ class SmartLabFaceNodeTests(unittest.TestCase):
         def fake_run(args, timeout=30):
             commands.append((args, timeout))
             if args == ["status", "--json"]:
-                return {"ok": True, "wifi": {"ip": "192.168.10.50/24"}}
+                return {"ok": True, "wifi": {"ip": "192.168.50.50/24"}}
             if args == ["service", "restart", "voice", "--json"]:
                 return {"ok": True, "restarted": {"voice": {"ok": True}}}
             raise AssertionError(args)

@@ -3,6 +3,7 @@ import tempfile
 import unittest
 import wave
 from pathlib import Path
+from types import SimpleNamespace
 
 
 MODULE_PATH = Path(__file__).resolve().parents[1] / "smartlab_mqtt_audio_bridge.py"
@@ -92,10 +93,56 @@ class SmartLabMqttAudioBridgeTests(unittest.TestCase):
             self.assertEqual(data[:160], b"\x00" * 160)
             self.assertEqual(data[160:], original_frames)
 
-    def test_parser_defaults_to_piper_leading_silence(self):
+    def test_parser_defaults_to_short_piper_leading_silence(self):
         args = self.mod.build_parser().parse_args([])
 
-        self.assertEqual(args.piper_lead_silence_seconds, 1.5)
+        self.assertEqual(args.piper_lead_silence_seconds, 0.2)
+
+    def test_parser_defaults_to_no_alert_cooldown(self):
+        args = self.mod.build_parser().parse_args([])
+
+        self.assertEqual(args.cooldown_seconds, 0)
+
+    def test_play_with_piper_reuses_cached_wav_for_repeated_message(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            cache_dir = Path(tmp) / "tts-cache"
+            calls = []
+
+            def fake_run(command, **_kwargs):
+                calls.append(list(command))
+                if command[0] == "/fake/piper":
+                    output_file = command[command.index("--output_file") + 1]
+                    with wave.open(output_file, "wb") as wav:
+                        wav.setnchannels(1)
+                        wav.setsampwidth(2)
+                        wav.setframerate(8000)
+                        wav.writeframes(b"\x01\x02" * 80)
+                return SimpleNamespace(returncode=0)
+
+            args = SimpleNamespace(
+                piper_bin="/fake/piper",
+                piper_model="/fake/model.onnx",
+                piper_espeak_data="",
+                piper_timeout=10,
+                piper_lead_silence_seconds=0,
+                pulse_server="",
+                tts_cache_dir=str(cache_dir),
+                no_tts_cache=False,
+            )
+            original_run = self.mod.subprocess.run
+            self.mod.subprocess.run = fake_run
+            try:
+                self.mod.play_with_piper("hello lab", args)
+                self.mod.play_with_piper("hello lab", args)
+                cache_files = list(cache_dir.iterdir())
+            finally:
+                self.mod.subprocess.run = original_run
+
+        piper_calls = [call for call in calls if call[0] == "/fake/piper"]
+        paplay_calls = [call for call in calls if call[0] == "paplay"]
+        self.assertEqual(len(piper_calls), 1)
+        self.assertEqual(len(paplay_calls), 2)
+        self.assertTrue(cache_files)
 
     def test_build_espeak_command_uses_pulse_socket(self):
         command = self.mod.build_espeak_command("Smart Lab alert")

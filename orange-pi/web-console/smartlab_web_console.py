@@ -24,6 +24,7 @@ DEFAULT_STATIC_DIR = Path(__file__).resolve().parent / "static"
 DEFAULT_ANNOUNCEMENTS_PATH = Path("/etc/smartlab/announcements.json")
 SERVICE_MAP = {"face": "smartlab-face", "web-console": "smartlab-web-console"}
 MAX_IMAGE_BYTES = 5 * 1024 * 1024
+MAX_FACE_UPLOAD_BYTES = MAX_IMAGE_BYTES + 512 * 1024
 SECRET_KEY_PATTERN = r"(?:access[_-]?token|password|passwd|psk|ha[_-]token|token|authorization|secret)"
 URL_USERINFO_PATTERN = re.compile(r"(://)([^/?#\s@]+)@")
 SECRET_PATTERNS = [
@@ -127,6 +128,59 @@ def redact_url(value):
     return redact_secrets(redacted)
 
 
+def _request_hostname(request_host):
+    text = str(request_host or "").strip()
+    if not text:
+        return ""
+    if text.startswith("["):
+        end_index = text.find("]")
+        if end_index >= 0:
+            return text[: end_index + 1]
+    return text.split(":", 1)[0]
+
+
+def _url_netloc(hostname, port=None):
+    host = str(hostname or "").strip()
+    if not host:
+        return ""
+    if host.startswith("[") and "]" in host:
+        netloc = host
+    elif ":" in host:
+        netloc = f"[{host}]"
+    else:
+        netloc = host
+    return f"{netloc}:{port}" if port else netloc
+
+
+def _is_local_url_host(hostname):
+    host = str(hostname or "").strip().strip("[]").lower()
+    if host in {"localhost", "0.0.0.0"}:
+        return True
+    try:
+        address = ipaddress.ip_address(host)
+    except ValueError:
+        return False
+    return address.is_loopback or address.is_unspecified
+
+
+def browser_safe_ha_url(config, request_host=None):
+    raw_url = str(getattr(config, "ha_base", "") or "").rstrip("/")
+    parsed = urllib.parse.urlsplit(raw_url)
+    if not parsed.scheme or not parsed.hostname:
+        return raw_url
+
+    hostname = parsed.hostname
+    port = parsed.port
+    if _is_local_url_host(hostname):
+        browser_host = _request_hostname(request_host)
+        if browser_host:
+            hostname = browser_host
+
+    netloc = _url_netloc(hostname, port)
+    path = parsed.path.rstrip("/")
+    return urllib.parse.urlunsplit((parsed.scheme, netloc, path, "", ""))
+
+
 def fetch_json(url, method="GET", payload=None, timeout=5, urlopen=urllib.request.urlopen):
     headers = {"Accept": "application/json"}
     data = None
@@ -148,6 +202,30 @@ def fetch_bytes(url, timeout=5, urlopen=urllib.request.urlopen, max_bytes=MAX_IM
         if len(body) > max_bytes:
             raise ValueError("response too large")
         return body, dict(response.headers)
+
+
+def post_raw_json(url, content_type, body, timeout=5, urlopen=urllib.request.urlopen):
+    headers = {
+        "Accept": "application/json",
+        "Content-Type": content_type,
+        "Content-Length": str(len(body)),
+    }
+    request = urllib.request.Request(url, data=body, headers=headers, method="POST")
+    try:
+        with urlopen(request, timeout=timeout) as response:
+            response_body = response.read()
+    except urllib.error.HTTPError as exc:
+        response_body = exc.read()
+        if response_body:
+            try:
+                payload = json.loads(response_body.decode("utf-8"))
+                raise ValueError(payload.get("error") or payload.get("message") or payload) from exc
+            except (UnicodeDecodeError, json.JSONDecodeError) as parse_exc:
+                raise ValueError(exc.reason or exc) from parse_exc
+        raise ValueError(exc.reason or exc) from exc
+    if not response_body:
+        return {}
+    return json.loads(response_body.decode("utf-8"))
 
 
 def _face_url(config, path, query=None):
@@ -181,6 +259,47 @@ def console_list_face_events(config, status="all", limit=50, fetcher=fetch_json)
 
 def console_list_people(config, fetcher=fetch_json):
     return fetcher(_face_url(config, "/api/faces/people"), timeout=6)
+
+
+def console_register_face_sample(config, content_type, body, urlopen=urllib.request.urlopen):
+    if not str(content_type or "").lower().startswith("multipart/form-data"):
+        raise ValueError("face sample upload must use multipart/form-data")
+    if not body:
+        raise ValueError("face sample upload is empty")
+    if len(body) > MAX_FACE_UPLOAD_BYTES:
+        raise ValueError("face sample upload is too large")
+    return post_raw_json(
+        _face_url(config, "/api/register"),
+        content_type,
+        body,
+        timeout=20,
+        urlopen=urlopen,
+    )
+
+
+def _parse_camera_rotation(value):
+    try:
+        degrees = int(str(value).strip() or "0") % 360
+    except (TypeError, ValueError) as exc:
+        raise ValueError("camera rotation must be one of 0, 90, 180, or 270") from exc
+    if degrees not in {0, 90, 180, 270}:
+        raise ValueError("camera rotation must be one of 0, 90, 180, or 270")
+    return degrees
+
+
+def console_get_camera_config(config, fetcher=fetch_json):
+    return fetcher(_face_url(config, "/api/camera/config"), timeout=6)
+
+
+def console_set_camera_config(config, payload, fetcher=fetch_json):
+    if not isinstance(payload, Mapping):
+        raise ValueError("camera config payload must be a mapping")
+    return fetcher(
+        _face_url(config, "/api/camera/config"),
+        method="POST",
+        payload={"rotate": _parse_camera_rotation(payload.get("rotate", 0))},
+        timeout=10,
+    )
 
 
 WEB_ANNOTATION_ACTIONS = {
@@ -441,7 +560,7 @@ def _redacted_command_result(result):
     return redacted
 
 
-def build_health(config, fetcher=fetch_json, command_runner=run_command):
+def build_health(config, fetcher=fetch_json, command_runner=run_command, request_host=None):
     errors = {}
     hostname_result = _redacted_command_result(
         _call_command(command_runner, ["hostname", "-I"])
@@ -478,16 +597,26 @@ def build_health(config, fetcher=fetch_json, command_runner=run_command):
         },
         "face": {
             "status": "down",
+            "api_base": redact_url(config.face_api_base),
             "known_people": 0,
             "known_samples": 0,
             "events_total": 0,
             "unknown_events": 0,
             "detector": {},
+            "camera_device": "",
+            "camera_status": "",
             "camera_fps": os.environ.get("CAMERA_FPS", "5"),
+            "camera_rotate": "",
+            "quality_gate": {},
+            "recognizer_backend": "",
+            "recognizer_model": "",
         },
         "homeassistant": {
             "status": "down",
-            "url": redact_url(config.ha_base),
+            "url": redact_url(browser_safe_ha_url(config, request_host=request_host)),
+            "configured_url": redact_url(config.ha_base),
+            "reachable": False,
+            "auth_required": False,
         },
     }
 
@@ -510,6 +639,14 @@ def build_health(config, fetcher=fetch_json, command_runner=run_command):
                 "events_total": face_health.get("events_total", 0),
                 "unknown_events": face_health.get("unknown_events", 0),
                 "detector": face_health.get("detector", {}),
+                "camera_device": face_health.get("camera_device", ""),
+                "camera_status": face_health.get("camera_status", face_health.get("status", "")),
+                "camera_fps": face_health.get("camera_fps", health["face"]["camera_fps"]),
+                "camera_rotate": face_health.get("camera_rotate", ""),
+                "quality_gate": face_health.get("quality_gate", {}),
+                "roi": face_health.get("roi", {}),
+                "recognizer_backend": face_health.get("recognizer_backend", ""),
+                "recognizer_model": face_health.get("recognizer_model", ""),
             }
         )
     except Exception as exc:
@@ -520,7 +657,29 @@ def build_health(config, fetcher=fetch_json, command_runner=run_command):
 
     try:
         _call_fetch_json(fetcher, f"{config.ha_base}/api/")
-        health["homeassistant"]["status"] = "ok"
+        health["homeassistant"].update(
+            {
+                "status": "ok",
+                "reachable": True,
+                "auth_required": False,
+            }
+        )
+    except urllib.error.HTTPError as exc:
+        if exc.code in {401, 403}:
+            health["homeassistant"].update(
+                {
+                    "status": "auth_required",
+                    "reachable": True,
+                    "auth_required": True,
+                    "http_status": exc.code,
+                }
+            )
+        else:
+            health["ok"] = False
+            error = redact_secrets(exc)
+            health["homeassistant"]["error"] = error
+            health["homeassistant"]["http_status"] = exc.code
+            errors["homeassistant"] = error
     except Exception as exc:
         health["ok"] = False
         error = redact_secrets(exc)
@@ -532,7 +691,7 @@ def build_health(config, fetcher=fetch_json, command_runner=run_command):
     return health
 
 
-def build_diagnostics(config, fetcher=fetch_json, command_runner=run_command):
+def build_diagnostics(config, fetcher=fetch_json, command_runner=run_command, request_host=None):
     command_specs = {
         "ip_addr": ["ip", "addr"],
         "ip_route": ["ip", "route"],
@@ -540,7 +699,12 @@ def build_diagnostics(config, fetcher=fetch_json, command_runner=run_command):
         "memory": ["free", "-h"],
         "face_service": ["systemctl", "status", "smartlab-face", "--no-pager"],
     }
-    health = build_health(config, fetcher=fetcher, command_runner=command_runner)
+    health = build_health(
+        config,
+        fetcher=fetcher,
+        command_runner=command_runner,
+        request_host=request_host,
+    )
     commands = {
         name: _call_command(command_runner, parts, timeout=10)
         for name, parts in command_specs.items()
@@ -581,6 +745,27 @@ def _json_payload_from_request(handler):
         raise ValueError("invalid JSON body") from exc
 
 
+def _raw_body_from_request(handler, max_bytes):
+    try:
+        length = int(handler.headers.get("Content-Length", "0"))
+    except ValueError as exc:
+        raise ValueError("invalid content length") from exc
+    if length <= 0:
+        raise ValueError("empty request body")
+    if length > max_bytes:
+        raise ValueError("request body too large")
+    return handler.rfile.read(length)
+
+
+def _discard_request_body(handler):
+    try:
+        length = int(handler.headers.get("Content-Length", "0"))
+    except ValueError:
+        return
+    if length > 0:
+        handler.rfile.read(length)
+
+
 def _items_from_payload(payload):
     if isinstance(payload, Mapping):
         return payload.get("items", [])
@@ -616,6 +801,16 @@ def _is_authorized_for_maintenance(config, headers, client_address):
     return hmac.compare_digest(configured_token, request_token)
 
 
+def _is_authorized_for_camera_config(config, headers, client_address):
+    if _is_loopback_client(client_address):
+        return True
+    configured_token = str(getattr(config, "admin_token", "") or "")
+    if not configured_token:
+        return True
+    request_token = str(headers.get("X-SmartLab-Admin-Token", "") or "")
+    return hmac.compare_digest(configured_token, request_token)
+
+
 def _header_value(headers, name):
     wanted = name.lower()
     for key, value in headers.items():
@@ -640,10 +835,14 @@ def make_handler(config):
                     self._send_static(Path(path).name)
                     return
                 if path == "/api/console/health":
-                    self.send_json_payload(build_health(config))
+                    self.send_json_payload(
+                        build_health(config, request_host=self.headers.get("Host"))
+                    )
                     return
                 if path == "/api/console/diagnostics":
-                    self.send_json_payload(build_diagnostics(config))
+                    self.send_json_payload(
+                        build_diagnostics(config, request_host=self.headers.get("Host"))
+                    )
                     return
                 if path == "/api/console/faces/events":
                     self.send_json_payload(
@@ -651,6 +850,27 @@ def make_handler(config):
                             config,
                             status=query.get("status", ["all"])[0],
                             limit=query.get("limit", [50])[0],
+                        )
+                    )
+                    return
+                if path == "/api/console/camera/config":
+                    self.send_json_payload(console_get_camera_config(config))
+                    return
+                if path == "/api/console/camera/snapshot":
+                    body, headers = fetch_bytes(
+                        _face_url(config, "/api/snapshot"),
+                        timeout=10,
+                        max_bytes=MAX_IMAGE_BYTES,
+                    )
+                    content_type = _header_value(headers, "Content-Type") or "image/jpeg"
+                    self.send_prepared(
+                        (
+                            200,
+                            {
+                                "Content-Type": content_type,
+                                "Cache-Control": "no-store",
+                            },
+                            body,
                         )
                     )
                     return
@@ -688,8 +908,17 @@ def make_handler(config):
             parsed = urllib.parse.urlparse(self.path)
             path = parsed.path
             try:
+                if path == "/api/console/camera/config":
+                    if not _is_authorized_for_camera_config(config, self.headers, self.client_address):
+                        _discard_request_body(self)
+                        self.send_api_error("forbidden", code="forbidden", status=403)
+                        return
+                    payload = _json_payload_from_request(self)
+                    self.send_json_payload(console_set_camera_config(config, payload))
+                    return
                 if path == "/api/console/service/restart":
                     if not _is_authorized_for_maintenance(config, self.headers, self.client_address):
+                        _discard_request_body(self)
                         self.send_api_error("forbidden", code="forbidden", status=403)
                         return
                     payload = _json_payload_from_request(self)
@@ -703,6 +932,7 @@ def make_handler(config):
                 service_name = self._parse_service_restart_path(path)
                 if service_name:
                     if not _is_authorized_for_maintenance(config, self.headers, self.client_address):
+                        _discard_request_body(self)
                         self.send_api_error("forbidden", code="forbidden", status=403)
                         return
                     result = restart_console_service(service_name)
@@ -711,6 +941,7 @@ def make_handler(config):
                     return
                 if path == "/api/console/announcements/preview":
                     if not _is_authorized_for_maintenance(config, self.headers, self.client_address):
+                        _discard_request_body(self)
                         self.send_api_error("forbidden", code="forbidden", status=403)
                         return
                     payload = _json_payload_from_request(self)
@@ -718,6 +949,7 @@ def make_handler(config):
                     return
                 if path == "/api/console/announcements":
                     if not _is_authorized_for_maintenance(config, self.headers, self.client_address):
+                        _discard_request_body(self)
                         self.send_api_error("forbidden", code="forbidden", status=403)
                         return
                     payload = _json_payload_from_request(self)
@@ -731,12 +963,22 @@ def make_handler(config):
                     return
                 if path == "/api/console/faces/annotations/apply":
                     if not _is_authorized_for_maintenance(config, self.headers, self.client_address):
+                        _discard_request_body(self)
                         self.send_api_error("forbidden", code="forbidden", status=403)
                         return
                     payload = _json_payload_from_request(self)
                     self.send_json_payload(
                         console_apply_annotations(config, _items_from_payload(payload))
                     )
+                    return
+                if path == "/api/console/faces/register":
+                    if not _is_authorized_for_maintenance(config, self.headers, self.client_address):
+                        _discard_request_body(self)
+                        self.send_api_error("forbidden", code="forbidden", status=403)
+                        return
+                    body = _raw_body_from_request(self, MAX_FACE_UPLOAD_BYTES)
+                    content_type = _header_value(self.headers, "Content-Type") or ""
+                    self.send_json_payload(console_register_face_sample(config, content_type, body))
                     return
                 if path.startswith("/api/"):
                     self.send_api_error("not found", code="not_found", status=404)

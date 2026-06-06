@@ -1,7 +1,7 @@
 param(
     [Parameter()]
     [ValidateNotNullOrEmpty()]
-    [string]$Url = "http://192.168.10.55:8088/",
+    [string]$Url = "http://192.168.50.55:8088/",
 
     [Parameter()]
     [ValidateNotNullOrEmpty()]

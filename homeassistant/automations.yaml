@@ -36,6 +36,52 @@
       data:
         message: "好的，灯已关闭"
 
+- id: friday_light_on_webhook
+  alias: "Friday - Webhook 开灯"
+  trigger:
+    - platform: webhook
+      webhook_id: smartlab_light_on
+      allowed_methods:
+        - POST
+  action:
+    - service: switch.turn_on
+      target:
+        entity_id: switch.lab_light
+
+- id: friday_light_off_webhook
+  alias: "Friday - Webhook 关灯"
+  trigger:
+    - platform: webhook
+      webhook_id: smartlab_light_off
+      allowed_methods:
+        - POST
+  action:
+    - service: switch.turn_off
+      target:
+        entity_id: switch.lab_light
+
+- id: scheduled_lab_light_off_2200
+  alias: "定时 - 22点关闭实验室灯"
+  trigger:
+    - platform: time
+      at: "22:00:00"
+  action:
+    - service: switch.turn_off
+      target:
+        entity_id: switch.lab_light
+  mode: single
+
+- id: scheduled_lab_light_on_0750
+  alias: "定时 - 7点50打开实验室灯"
+  trigger:
+    - platform: time
+      at: "07:50:00"
+  action:
+    - service: switch.turn_on
+      target:
+        entity_id: switch.lab_light
+  mode: single
+
 # 声控开门（HA 实现点动：开 2 秒后自动关，适配电磁锁）
 - id: voice_door_open
   alias: "声控 - 开门（待审批）"

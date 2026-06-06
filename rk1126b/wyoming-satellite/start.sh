@@ -13,18 +13,20 @@ fi
 
 VOICE_MODE="${VOICE_MODE:-mqtt_alert}"
 HA_HOST="${HA_HOST:-192.168.1.100}"
-MQTT_HOST="${MQTT_HOST:-192.168.10.55}"
+MQTT_HOST="${MQTT_HOST:-192.168.50.55}"
 MQTT_PORT="${MQTT_PORT:-1883}"
 MQTT_TOPIC="${MQTT_TOPIC:-smartlab/alerts/tts}"
 TTS_ENGINE="${TTS_ENGINE:-piper}"
 PIPER_BIN="${PIPER_BIN:-/opt/piper/runtime/piper}"
 PIPER_MODEL="${PIPER_MODEL:-/opt/piper/voices/zh_CN-huayan-medium.onnx}"
 PIPER_ESPEAK_DATA="${PIPER_ESPEAK_DATA:-/opt/piper/runtime/espeak-ng-data}"
-PIPER_LEAD_SILENCE_SECONDS="${PIPER_LEAD_SILENCE_SECONDS:-1.5}"
-ALERT_COOLDOWN_SECONDS="${ALERT_COOLDOWN_SECONDS:-20}"
+PIPER_LEAD_SILENCE_SECONDS="${PIPER_LEAD_SILENCE_SECONDS:-0.2}"
+TTS_CACHE_DIR="${TTS_CACHE_DIR:-/tmp/smartlab-tts-cache}"
+ALERT_COOLDOWN_SECONDS="${ALERT_COOLDOWN_SECONDS:-0}"
 MIC_DEVICE="${MIC_DEVICE:-default}"
 SPEAKER_DEVICE="${SPEAKER_DEVICE:-default}"
 SATELLITE_NAME="${SATELLITE_NAME:-smartlab-rk1126b}"
+WAKE_WORD_NAME="${WAKE_WORD_NAME:-hey_jarvis}"
 PYTHON_BIN="${PYTHON_BIN:-/opt/smartlab/bin/python}"
 PIP_BIN="${PIP_BIN:-/opt/smartlab/bin/pip}"
 WYOMING_DIR="${WYOMING_DIR:-/opt/wyoming-satellite}"
@@ -52,6 +54,7 @@ if [ "${VOICE_MODE}" = "mqtt_alert" ]; then
         --piper-model "${PIPER_MODEL}" \
         --piper-espeak-data "${PIPER_ESPEAK_DATA}" \
         --piper-lead-silence-seconds "${PIPER_LEAD_SILENCE_SECONDS}" \
+        --tts-cache-dir "${TTS_CACHE_DIR}" \
         --cooldown-seconds "${ALERT_COOLDOWN_SECONDS}"
 fi
 
@@ -59,6 +62,7 @@ echo "Starting Wyoming Satellite..."
 echo "  HA: ${HA_HOST}"
 echo "  MIC: ${MIC_DEVICE}"
 echo "  Speaker: ${SPEAKER_DEVICE}"
+echo "  Wake word: ${WAKE_WORD_NAME}"
 echo "  Python: ${PYTHON_BIN}"
 
 # 安装 Wyoming Satellite（首次运行）
@@ -79,7 +83,7 @@ cd "${WYOMING_DIR}"
     --uri "tcp://0.0.0.0:10700" \
     --mic-command "arecord -D ${MIC_DEVICE} -r 16000 -c 1 -f S16_LE -t raw" \
     --snd-command "aplay -D ${SPEAKER_DEVICE} -r 22050 -c 1 -f S16_LE -t raw" \
-    --wake-word-name "hey_jarvis" \
+    --wake-word-name "${WAKE_WORD_NAME}" \
     --wake-uri "tcp://${HA_HOST}:10400" \
     --stt-uri "tcp://${HA_HOST}:10300" \
     --tts-uri "tcp://${HA_HOST}:10200" \

@@ -7,6 +7,9 @@ const state = {
   queue: [],
   selectedEventId: null,
   applyingQueue: false,
+  cameraLiveTimer: null,
+  cameraLiveOpen: false,
+  cameraRotate: null,
 };
 
 const WEB_ANNOTATION_ACTIONS = new Set([
@@ -17,6 +20,9 @@ const WEB_ANNOTATION_ACTIONS = new Set([
   "delete_event",
   "mark_false_positive",
 ]);
+
+const CAMERA_LIVE_REFRESH_MS = 1000;
+const SMARTLAB_ADMIN_TOKEN_STORAGE_KEY = "smartlab.adminToken";
 
 const qs = (selector, root = document) => root.querySelector(selector);
 const qsa = (selector, root = document) =>
@@ -47,6 +53,40 @@ async function apiJson(path, options = {}, allowNotOk = false) {
     throw new Error("响应不是有效 JSON");
   }
   if (!allowNotOk && payload && payload.ok === false) {
+    throw new Error(payload.error || "请求失败");
+  }
+  return payload;
+}
+
+async function apiFormJson(path, formData, options = {}) {
+  const headers = {
+    Accept: "application/json",
+    ...(options.headers || {}),
+  };
+  const response = await fetch(path, {
+    ...options,
+    method: options.method || "POST",
+    headers,
+    body: formData,
+  });
+  const bodyText = await response.text();
+  let payload = null;
+
+  if (bodyText) {
+    try {
+      payload = JSON.parse(bodyText);
+    } catch (_error) {
+      payload = null;
+    }
+  }
+
+  if (!response.ok) {
+    throw new Error(payload?.error || `请求失败: HTTP ${response.status}`);
+  }
+  if (!payload) {
+    throw new Error("响应不是有效 JSON");
+  }
+  if (payload.ok === false) {
     throw new Error(payload.error || "请求失败");
   }
   return payload;
@@ -94,6 +134,9 @@ function statusText(status) {
   }
   if (status === "degraded") {
     return "降级";
+  }
+  if (status === "auth_required") {
+    return "在线/需登录";
   }
   return status || "未知";
 }
@@ -199,6 +242,74 @@ function renderCard(title, status, metrics) {
   `;
 }
 
+function isHttpUrl(value) {
+  return /^https?:\/\//i.test(String(value || ""));
+}
+
+function setHomeAssistantLink(ha = {}) {
+  const link = qs("#openHomeAssistant");
+  if (!link) {
+    return;
+  }
+  const url = String(ha.url || "").trim();
+  if (isHttpUrl(url)) {
+    link.href = url;
+    link.classList?.remove?.("disabled");
+    link.setAttribute?.("aria-disabled", "false");
+  } else {
+    if (link.removeAttribute) {
+      link.removeAttribute("href");
+    } else {
+      link.href = "";
+    }
+    link.classList?.add?.("disabled");
+    link.setAttribute?.("aria-disabled", "true");
+  }
+}
+
+function renderHomeAssistantCard(ha = {}) {
+  const metrics = [["URL", ha.url]];
+  if (ha.configured_url && ha.configured_url !== ha.url) {
+    metrics.push(["Configured", ha.configured_url]);
+  }
+  if (ha.http_status) {
+    metrics.push(["HTTP", ha.http_status]);
+  }
+  if (ha.auth_required || ha.status === "auth_required") {
+    metrics.push(["Access", "在线，打开后用 HA 账号登录"]);
+  }
+  const openLink = isHttpUrl(ha.url)
+    ? `<a class="button link-button" href="${escapeHtml(ha.url)}" target="_blank" rel="noopener noreferrer">Open HA</a>`
+    : "";
+  return `
+    <article class="panel">
+      <div class="section-heading">
+        <h3>Home Assistant</h3>
+        ${badge(ha.status)}
+      </div>
+      <dl class="metric-list">
+        ${metrics.map(([label, value]) => renderMetric(label, value)).join("")}
+      </dl>
+      ${openLink ? `<div class="card-actions">${openLink}</div>` : ""}
+    </article>
+  `;
+}
+
+function formatPair(value) {
+  if (!Array.isArray(value) || value.length < 2) {
+    return "";
+  }
+  return `${value[0]}x${value[1]}`;
+}
+
+function formatRoiStatus(roi = {}) {
+  const last = roi.last_detection || {};
+  if (!roi.enabled) {
+    return "off";
+  }
+  return [last.mode, last.source].filter(Boolean).join(" / ") || "on";
+}
+
 function renderOverview(health, lastRefreshText) {
   const overview = health || {};
   state.health = overview;
@@ -206,8 +317,11 @@ function renderOverview(health, lastRefreshText) {
   const ha = overview.homeassistant || {};
   const device = overview.orange_pi || {};
   const detector = face.detector || {};
+  const roi = face.roi || {};
   const grid = qs("#overviewGrid");
   const recentEvents = qs("#recentEvents");
+
+  setHomeAssistantLink(ha);
 
   if (grid) {
     grid.innerHTML = [
@@ -215,7 +329,7 @@ function renderOverview(health, lastRefreshText) {
         ["IP", device.ip],
         ["运行时间", device.uptime],
       ]),
-      renderCard("Home Assistant", ha.status, [["URL", ha.url]]),
+      renderHomeAssistantCard(ha),
       renderCard("人脸服务", face.status, [
         ["已知人员", face.known_people],
         ["样本数量", face.known_samples],
@@ -223,8 +337,14 @@ function renderOverview(health, lastRefreshText) {
         ["检测后端", detector.backend],
       ]),
       renderCard("摄像头", face.status, [
+        ["API", face.api_base],
+        ["设备", face.camera_device],
+        ["旋转", face.camera_rotate === undefined || face.camera_rotate === "" ? "" : `${face.camera_rotate}°`],
         ["帧率", face.camera_fps],
+        ["ROI", formatRoiStatus(roi)],
+        ["ROI input", formatPair(roi.roi_input_size)],
         ["检测后端", detector.backend],
+        ["识别后端", face.recognizer_backend],
       ]),
     ].join("");
   }
@@ -273,7 +393,40 @@ async function refreshDiagnostics() {
   }
 }
 
+function loadStoredAdminToken() {
+  const input = qs("#adminToken");
+  if (!input) {
+    return;
+  }
+  try {
+    const storedToken = localStorage.getItem(SMARTLAB_ADMIN_TOKEN_STORAGE_KEY) || "";
+    if (storedToken && !input.value) {
+      input.value = storedToken;
+    }
+  } catch (_error) {
+    // Ignore storage errors so private-mode or locked-down browsers still work.
+  }
+}
+
+function persistAdminToken() {
+  const input = qs("#adminToken");
+  if (!input) {
+    return;
+  }
+  const token = input.value.trim();
+  try {
+    if (token) {
+      localStorage.setItem(SMARTLAB_ADMIN_TOKEN_STORAGE_KEY, token);
+    } else {
+      localStorage.removeItem(SMARTLAB_ADMIN_TOKEN_STORAGE_KEY);
+    }
+  } catch (_error) {
+    // Token persistence is a convenience; requests should still work without it.
+  }
+}
+
 function adminTokenHeaders() {
+  persistAdminToken();
   const token = qs("#adminToken")?.value.trim() || "";
   return token ? { "X-SmartLab-Admin-Token": token } : {};
 }
@@ -454,6 +607,7 @@ function renderDeviceSummary(health = state.health || {}) {
   const device = health.orange_pi || {};
   const face = health.face || {};
   const detector = face.detector || {};
+  const roi = face.roi || {};
   const cameraStatus = face.camera_status || face.camera || face.status || "未知";
   const fps = face.camera_fps || face.target_fps || 5;
   const network = qs("#networkSummary");
@@ -467,9 +621,15 @@ function renderDeviceSummary(health = state.health || {}) {
   }
   if (camera) {
     camera.innerHTML = renderSummaryRows([
+      ["Face API", face.api_base],
+      ["设备", face.camera_device],
+      ["旋转", face.camera_rotate === undefined || face.camera_rotate === "" ? "" : `${face.camera_rotate}°`],
       ["目标帧率", `${fps} FPS`],
       ["摄像头", cameraStatus],
+      ["ROI", formatRoiStatus(roi)],
+      ["ROI input", formatPair(roi.roi_input_size)],
       ["检测后端", detector.backend],
+      ["识别后端", face.recognizer_backend],
     ]);
   }
 }
@@ -484,6 +644,134 @@ async function refreshDevice() {
   } catch (error) {
     setServiceRestartStatus(`设备状态刷新失败：${error.message}`);
   }
+}
+
+function setCameraLiveStatus(text) {
+  const status = qs("#cameraLiveStatus");
+  if (status) {
+    status.textContent = text;
+  }
+}
+
+function renderCameraRotation(rotate) {
+  const numeric = Number(rotate);
+  if (!Number.isFinite(numeric)) {
+    return;
+  }
+  state.cameraRotate = numeric;
+  qsa("[data-camera-rotate]").forEach((button) => {
+    const isActive = Number(button.dataset.cameraRotate) === numeric;
+    button.classList.toggle("active", isActive);
+    button.setAttribute("aria-pressed", String(isActive));
+  });
+}
+
+async function loadCameraConfig() {
+  try {
+    const payload = await apiJson("/api/console/camera/config", {}, true);
+    renderCameraRotation(payload.rotate);
+    setCameraLiveStatus(`当前旋转 ${payload.rotate}°`);
+    return payload;
+  } catch (error) {
+    setCameraLiveStatus(`读取旋转失败：${error.message}`);
+    return null;
+  }
+}
+
+async function setCameraRotation(rotate) {
+  const numeric = Number(rotate);
+  if (!Number.isFinite(numeric)) {
+    setCameraLiveStatus("无效旋转角度");
+    return;
+  }
+  setCameraLiveStatus(`正在设置旋转 ${numeric}°`);
+  try {
+    const payload = await apiJson(
+      "/api/console/camera/config",
+      {
+        method: "POST",
+        headers: adminTokenHeaders(),
+        body: JSON.stringify({ rotate: numeric }),
+      },
+      true
+    );
+    renderCameraRotation(payload.rotate);
+    refreshCameraLiveFrame();
+    setCameraLiveStatus(`旋转已应用 ${payload.rotate}°`);
+    await refreshHealth();
+  } catch (error) {
+    setCameraLiveStatus(`旋转设置失败：${error.message}`);
+  }
+}
+
+function updateCameraFrameAspect(image) {
+  const width = Number(image?.naturalWidth || 0);
+  const height = Number(image?.naturalHeight || 0);
+  if (!Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0) {
+    return "";
+  }
+
+  const frame = qs("#cameraLiveDialog .camera-live-frame");
+  const modal = qs("#cameraLiveDialog .camera-modal");
+  if (frame) {
+    frame.style.setProperty("--camera-live-aspect", `${width} / ${height}`);
+  }
+  if (modal) {
+    const isPortrait = height > width;
+    modal.classList.toggle("camera-portrait", isPortrait);
+    modal.classList.toggle("camera-landscape", !isPortrait);
+  }
+  return `${width}×${height}`;
+}
+
+function refreshCameraLiveFrame() {
+  const image = qs("#cameraLiveImage");
+  if (!image) {
+    return;
+  }
+  const requestedAt = formatRefreshTime();
+  image.onload = () => {
+    const sizeText = updateCameraFrameAspect(image);
+    setCameraLiveStatus(`画面已刷新 ${requestedAt}${sizeText ? ` · ${sizeText}` : ""}`);
+  };
+  image.onerror = () => setCameraLiveStatus("画面加载失败，正在重试");
+  image.src = `/api/console/camera/snapshot?t=${Date.now()}`;
+}
+
+function openCameraLive() {
+  const dialog = qs("#cameraLiveDialog");
+  if (!dialog) {
+    return;
+  }
+  dialog.hidden = false;
+  state.cameraLiveOpen = true;
+  setCameraLiveStatus("正在连接摄像头");
+  loadCameraConfig();
+  refreshCameraLiveFrame();
+  if (state.cameraLiveTimer) {
+    clearInterval(state.cameraLiveTimer);
+  }
+  state.cameraLiveTimer = setInterval(refreshCameraLiveFrame, CAMERA_LIVE_REFRESH_MS);
+  qs("#closeCameraLive")?.focus();
+}
+
+function closeCameraLive() {
+  if (state.cameraLiveTimer) {
+    clearInterval(state.cameraLiveTimer);
+    state.cameraLiveTimer = null;
+  }
+  state.cameraLiveOpen = false;
+  const dialog = qs("#cameraLiveDialog");
+  if (dialog) {
+    dialog.hidden = true;
+  }
+  const image = qs("#cameraLiveImage");
+  if (image) {
+    image.removeAttribute("src");
+    image.onload = null;
+    image.onerror = null;
+  }
+  setCameraLiveStatus("画面已关闭");
 }
 
 async function restartService(serviceName) {
@@ -517,18 +805,152 @@ function selectedEvent() {
 
 function renderPeople() {
   const select = qs("#existingPerson");
+  const people = Array.isArray(state.people) ? state.people : [];
+  if (select) {
+    select.innerHTML = [
+      '<option value="">请选择人员</option>',
+      ...people.map((person) => {
+        const value = person.id ?? person.person_id ?? person.name ?? "";
+        const label = person.name ?? person.display_name ?? value;
+        return `<option value="${escapeHtml(value)}">${escapeHtml(label)}</option>`;
+      }),
+    ].join("");
+  }
+  renderUploadPeople();
+}
+
+function renderUploadPeople() {
+  const select = qs("#uploadPerson");
   if (!select) {
     return;
   }
   const people = Array.isArray(state.people) ? state.people : [];
   select.innerHTML = [
-    '<option value="">请选择人员</option>',
+    '<option value="">选择已有人员</option>',
     ...people.map((person) => {
-      const value = person.id ?? person.person_id ?? person.name ?? "";
-      const label = person.name ?? person.display_name ?? value;
-      return `<option value="${escapeHtml(value)}">${escapeHtml(label)}</option>`;
+      const name = personName(person);
+      return name ? `<option value="${escapeHtml(name)}">${escapeHtml(name)}</option>` : "";
     }),
   ].join("");
+}
+
+function setFaceUploadStatus(kind, text) {
+  const status = qs("#faceUploadStatus");
+  if (!status) {
+    return;
+  }
+  status.className = `badge badge-${kind}`;
+  status.textContent = text;
+}
+
+function uploadSampleMetadata() {
+  const existingName = qs("#uploadPerson")?.value.trim() || "";
+  const newName = qs("#uploadNewPerson")?.value.trim() || "";
+  return {
+    name: existingName || newName,
+    greeting: qs("#uploadGreeting")?.value.trim() || "",
+  };
+}
+
+function buildFaceSampleFormData(image, filename) {
+  const { name, greeting } = uploadSampleMetadata();
+  const formData = new FormData();
+  formData.append("name", name);
+  if (greeting) {
+    formData.append("greeting", greeting);
+  }
+  formData.append("image", image, filename || "face.jpg");
+  return formData;
+}
+
+function setFaceSampleButtonBusy(button, isBusy) {
+  if (!button) {
+    return;
+  }
+  button.disabled = Boolean(isBusy);
+  if (isBusy) {
+    button.setAttribute("aria-busy", "true");
+  } else if (button.removeAttribute) {
+    button.removeAttribute("aria-busy");
+  }
+}
+
+function faceSampleSuccessText(result, prefix) {
+  const faces = result.faces === undefined ? "" : `，检测到 ${result.faces} 张脸`;
+  return `${prefix}${faces}`;
+}
+
+async function uploadFaceSample() {
+  const { name } = uploadSampleMetadata();
+  const fileInput = qs("#facePhotoUpload");
+  const file = fileInput?.files?.[0] || null;
+  const button = qs("#uploadFaceSample");
+
+  if (!name) {
+    setFaceUploadStatus("warning", "请输入或选择人员");
+    return;
+  }
+  if (!file) {
+    setFaceUploadStatus("warning", "请选择照片");
+    return;
+  }
+
+  const formData = buildFaceSampleFormData(file, file.name || "face.jpg");
+
+  setFaceSampleButtonBusy(button, true);
+  setFaceUploadStatus("muted", "正在上传");
+  try {
+    const result = await apiFormJson("/api/console/faces/register", formData, {
+      headers: adminTokenHeaders(),
+    });
+    setFaceUploadStatus("ok", faceSampleSuccessText(result, "上传成功"));
+    if (fileInput) {
+      fileInput.value = "";
+    }
+    await refreshFaces();
+  } catch (error) {
+    setFaceUploadStatus("danger", `上传失败：${error.message}`);
+  } finally {
+    setFaceSampleButtonBusy(button, false);
+  }
+}
+
+async function captureCurrentFrameSample() {
+  const { name } = uploadSampleMetadata();
+  const button = qs("#captureCurrentFrameSample");
+
+  if (!name) {
+    setFaceUploadStatus("warning", "请输入或选择人员");
+    return;
+  }
+
+  setFaceSampleButtonBusy(button, true);
+  setFaceUploadStatus("muted", "正在抓取当前画面");
+  try {
+    const response = await fetch(`/api/console/camera/snapshot?t=${Date.now()}`, {
+      headers: { Accept: "image/jpeg" },
+    });
+    if (!response.ok) {
+      throw new Error(`抓图失败: HTTP ${response.status}`);
+    }
+    const image = await response.blob();
+    if (!image || Number(image.size || 0) <= 0) {
+      throw new Error("抓图为空");
+    }
+    const result = await apiFormJson(
+      "/api/console/faces/register",
+      buildFaceSampleFormData(image, "current-camera-frame.jpg"),
+      {
+        headers: adminTokenHeaders(),
+      }
+    );
+    setFaceUploadStatus("ok", faceSampleSuccessText(result, "当前画面录入成功"));
+    await refreshFaces();
+  } catch (error) {
+    setFaceUploadStatus("danger", `当前画面录入失败：${error.message}`);
+  } finally {
+    setFaceSampleButtonBusy(button, false);
+  }
 }
 
 function eventConfidence(event) {
@@ -850,8 +1272,12 @@ async function applyQueue() {
 }
 
 document.addEventListener("DOMContentLoaded", () => {
+  loadStoredAdminToken();
   initTabs();
   setActiveTab(state.activeTab);
+  const adminTokenInput = qs("#adminToken");
+  adminTokenInput?.addEventListener?.("input", persistAdminToken);
+  adminTokenInput?.addEventListener?.("change", persistAdminToken);
   qs("#refreshHealth")?.addEventListener("click", refreshHealth);
   qs("#refreshDiagnostics")?.addEventListener("click", refreshDiagnostics);
   qs("#refreshFaces")?.addEventListener("click", refreshFaces);
@@ -859,6 +1285,21 @@ document.addEventListener("DOMContentLoaded", () => {
   qs("#saveAnnouncements")?.addEventListener("click", saveAnnouncements);
   qs("#previewAnnouncement")?.addEventListener("click", previewAnnouncement);
   qs("#refreshDevice")?.addEventListener("click", refreshDevice);
+  qs("#openCameraLive")?.addEventListener("click", openCameraLive);
+  qs("#closeCameraLive")?.addEventListener("click", closeCameraLive);
+  qsa("[data-camera-rotate]").forEach((button) => {
+    button.addEventListener("click", () => setCameraRotation(button.dataset.cameraRotate));
+  });
+  qs("#cameraLiveDialog")?.addEventListener("click", (event) => {
+    if (event.target === event.currentTarget) {
+      closeCameraLive();
+    }
+  });
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape" && state.cameraLiveOpen) {
+      closeCameraLive();
+    }
+  });
   qsa("[data-service]").forEach((button) => {
     button.addEventListener("click", () => restartService(button.dataset.service));
   });
@@ -892,6 +1333,8 @@ document.addEventListener("DOMContentLoaded", () => {
   qsa("[data-action]").forEach((button) => {
     button.addEventListener("click", () => queueAnnotation(button.dataset.action));
   });
+  qs("#uploadFaceSample")?.addEventListener("click", uploadFaceSample);
+  qs("#captureCurrentFrameSample")?.addEventListener("click", captureCurrentFrameSample);
   qs("#applyQueue")?.addEventListener("click", applyQueue);
   qs("#clearQueue")?.addEventListener("click", () => {
     state.queue = [];

@@ -12,6 +12,7 @@ Environment=HA_HOST=192.168.1.100
 Environment=MIC_DEVICE=default
 Environment=SPEAKER_DEVICE=default
 Environment=SATELLITE_NAME=smartlab-rk1126b
+Environment=WAKE_WORD_NAME=hey_jarvis
 Environment=PYTHON_BIN=/opt/smartlab/bin/python
 Environment=PIP_BIN=/opt/smartlab/bin/pip
 ExecStart=/bin/bash /opt/smartlab-voice/start.sh

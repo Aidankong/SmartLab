@@ -40,6 +40,7 @@ except ImportError:  # Allows unit tests on hosts without OpenCV.
 LOG = logging.getLogger("smartlab-face-node")
 DEFAULT_DATA_DIR = Path(os.environ.get("DATA_DIR", "/opt/smartlab-face/data"))
 DEFAULT_MODEL_DIR = Path(os.environ.get("MODEL_DIR", "/opt/smartlab-face/models"))
+DEFAULT_FACE_ENV_PATH = Path(os.environ.get("SMARTLAB_FACE_ENV", "/etc/smartlab/face.env"))
 SMARTLABCTL = Path(os.environ.get("SMARTLABCTL", "/usr/local/bin/smartlabctl"))
 DEFAULT_DETECTOR_THRESHOLD = 0.85
 DEFAULT_MIN_FACE_SIZE = 48
@@ -48,6 +49,7 @@ DEFAULT_MAX_FACE_ASPECT = 2.2
 DEFAULT_MIN_BRIGHTNESS = 0.0
 DEFAULT_MAX_BRIGHTNESS = 255.0
 DEFAULT_MIN_BLUR_SCORE = 0.0
+ALLOWED_CAMERA_ROTATIONS = [0, 90, 180, 270]
 
 
 def parse_camera_device(value):
@@ -58,8 +60,11 @@ def parse_camera_device(value):
 
 
 def parse_rotation(value):
-    degrees = int(str(value).strip() or "0") % 360
-    if degrees not in {0, 90, 180, 270}:
+    try:
+        degrees = int(str(value).strip() or "0") % 360
+    except (TypeError, ValueError) as exc:
+        raise ValueError("camera rotation must be one of 0, 90, 180, or 270") from exc
+    if degrees not in set(ALLOWED_CAMERA_ROTATIONS):
         raise ValueError("camera rotation must be one of 0, 90, 180, or 270")
     return degrees
 
@@ -76,6 +81,50 @@ def rotate_image(image, degrees):
         270: cv2.ROTATE_90_COUNTERCLOCKWISE,
     }
     return cv2.rotate(image, flags[degrees])
+
+
+def set_env_value(env_path, key, value):
+    path = Path(env_path)
+    line = f'{key}="{value}"'
+    lines = []
+    if path.exists():
+        lines = path.read_text(encoding="utf-8").splitlines()
+
+    replaced = False
+    output = []
+    pattern = re.compile(rf"^\s*{re.escape(key)}\s*=")
+    for existing in lines:
+        if pattern.match(existing):
+            output.append(line)
+            replaced = True
+        else:
+            output.append(existing)
+    if not replaced:
+        output.append(line)
+
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("\n".join(output) + "\n", encoding="utf-8")
+
+
+def apply_camera_rotation(camera, rotate):
+    degrees = parse_rotation(rotate)
+    setter = getattr(camera, "set_rotation", None)
+    if callable(setter):
+        return parse_rotation(setter(degrees))
+    setattr(camera, "rotate", degrees)
+    return degrees
+
+
+def camera_config_payload(camera, env_path=None, persisted=None):
+    payload = {
+        "ok": True,
+        "rotate": parse_rotation(getattr(camera, "rotate", 0)),
+        "allowed_rotations": ALLOWED_CAMERA_ROTATIONS,
+        "env_path": str(env_path or DEFAULT_FACE_ENV_PATH),
+    }
+    if persisted is not None:
+        payload["persisted"] = bool(persisted)
+    return payload
 
 
 def find_cascade_path(model_dir, env_path=None):
@@ -547,6 +596,7 @@ class FaceDetector:
         self.cascade = None
         self.yunet = None
         self.backend = "none"
+        self._detect_lock = threading.Lock()
 
         if self.yunet_path and cv2 is not None and hasattr(cv2, "FaceDetectorYN_create"):
             try:
@@ -575,42 +625,63 @@ class FaceDetector:
     def available(self):
         return self.yunet is not None or self.cascade is not None
 
-    def detect(self, image):
+    def _letterbox_for_yunet(self, image, input_size=None):
+        height, width = image.shape[:2]
+        target_width, target_height = tuple(int(v) for v in (input_size or self.input_size))
+        if (width, height) == (target_width, target_height):
+            return image, 1.0, 0.0, 0.0
+
+        scale = min(float(target_width) / float(width), float(target_height) / float(height))
+        resized_width = max(1, int(round(width * scale)))
+        resized_height = max(1, int(round(height * scale)))
+        resized = cv2.resize(image, (resized_width, resized_height), interpolation=cv2.INTER_AREA)
+        canvas_shape = (target_height, target_width) + image.shape[2:]
+        canvas = np.zeros(canvas_shape, dtype=image.dtype)
+        pad_x = (target_width - resized_width) // 2
+        pad_y = (target_height - resized_height) // 2
+        canvas[pad_y : pad_y + resized_height, pad_x : pad_x + resized_width] = resized
+        return canvas, scale, float(pad_x), float(pad_y)
+
+    @staticmethod
+    def _map_yunet_face_to_source(face, scale, pad_x, pad_y, width, height):
+        raw = face.astype(np.float32).copy()
+        raw[0] = (raw[0] - pad_x) / scale
+        raw[1] = (raw[1] - pad_y) / scale
+        raw[2] = raw[2] / scale
+        raw[3] = raw[3] / scale
+        for idx in range(4, min(len(raw) - 1, 14), 2):
+            raw[idx] = (raw[idx] - pad_x) / scale
+            raw[idx + 1] = (raw[idx + 1] - pad_y) / scale
+        x, y, w, h = raw[:4]
+        x1 = max(0, min(width, int(x)))
+        y1 = max(0, min(height, int(y)))
+        x2 = max(0, min(width, int(x + w)))
+        y2 = max(0, min(height, int(y + h)))
+        return {
+            "box": [min(x1, x2), min(y1, y2), max(x1, x2), max(y1, y2)],
+            "confidence": float(raw[-1]),
+            "raw": raw,
+        }
+
+    def detect(self, image, input_size=None):
+        with self._detect_lock:
+            return self._detect_unlocked(image, input_size=input_size)
+
+    def _detect_unlocked(self, image, input_size=None):
         if cv2 is None:
             raise RuntimeError("OpenCV is not available")
+        active_input_size = tuple(int(v) for v in (input_size or self.input_size))
         if self.yunet is not None:
             height, width = image.shape[:2]
-            target_width, target_height = self.input_size
-            detect_image = image
-            scale_x = 1.0
-            scale_y = 1.0
-            if (width, height) != self.input_size:
-                detect_image = cv2.resize(image, self.input_size, interpolation=cv2.INTER_AREA)
-                scale_x = float(width) / float(target_width)
-                scale_y = float(height) / float(target_height)
+            detect_image, scale, pad_x, pad_y = self._letterbox_for_yunet(image, active_input_size)
             try:
-                self.yunet.setInputSize(self.input_size)
+                self.yunet.setInputSize(active_input_size)
                 _, faces = self.yunet.detect(detect_image)
                 if faces is None:
                     return []
                 results = []
                 for face in faces:
-                    raw = face.astype(np.float32).copy()
-                    raw[0] *= scale_x
-                    raw[2] *= scale_x
-                    raw[1] *= scale_y
-                    raw[3] *= scale_y
-                    for idx in range(4, min(len(raw) - 1, 14), 2):
-                        raw[idx] *= scale_x
-                        raw[idx + 1] *= scale_y
-                    x, y, w, h = raw[:4]
-                    results.append(
-                        {
-                            "box": [int(x), int(y), int(x + w), int(y + h)],
-                            "confidence": float(raw[-1]),
-                            "raw": raw,
-                        }
-                    )
+                    results.append(self._map_yunet_face_to_source(face, scale, pad_x, pad_y, width, height))
                 return results
             except Exception as exc:  # noqa: BLE001 - fallback keeps field service alive.
                 LOG.warning("YuNet detector failed; falling back to cascade detector: %s", exc)
@@ -634,6 +705,178 @@ class FaceDetector:
         for x, y, w, h in rects:
             faces.append({"box": [int(x), int(y), int(x + w), int(y + h)], "confidence": 0.9})
         return faces
+
+
+def parse_roi_box(value):
+    if value is None or value == "":
+        return None
+    if isinstance(value, (list, tuple)):
+        parts = list(value)
+    else:
+        parts = [part.strip() for part in str(value).split(",")]
+    if len(parts) != 4:
+        raise ValueError("ROI box must have four comma-separated values")
+    try:
+        box = [float(part) for part in parts]
+    except (TypeError, ValueError) as exc:
+        raise ValueError("ROI box values must be numbers") from exc
+    if box[2] <= box[0] or box[3] <= box[1]:
+        raise ValueError("ROI box must be x1,y1,x2,y2 with x2>x1 and y2>y1")
+    return box
+
+
+def clamp_box(box, width, height):
+    x1, y1, x2, y2 = [int(round(float(v))) for v in box]
+    x1 = max(0, min(width, x1))
+    x2 = max(0, min(width, x2))
+    y1 = max(0, min(height, y1))
+    y2 = max(0, min(height, y2))
+    if x2 <= x1 or y2 <= y1:
+        return None
+    return [x1, y1, x2, y2]
+
+
+def resolve_roi_box(box, image):
+    roi = parse_roi_box(box)
+    if roi is None:
+        return None
+    height, width = image.shape[:2]
+    if all(0.0 <= value <= 1.0 for value in roi):
+        roi = [roi[0] * width, roi[1] * height, roi[2] * width, roi[3] * height]
+    return clamp_box(roi, width, height)
+
+
+def offset_face(face, dx, dy):
+    mapped = dict(face)
+    mapped["box"] = [
+        int(face["box"][0]) + int(dx),
+        int(face["box"][1]) + int(dy),
+        int(face["box"][2]) + int(dx),
+        int(face["box"][3]) + int(dy),
+    ]
+    if "raw" in face:
+        raw = np.asarray(face["raw"], dtype=np.float32).copy()
+        raw[0] += float(dx)
+        raw[1] += float(dy)
+        for idx in range(4, min(len(raw) - 1, 14), 2):
+            raw[idx] += float(dx)
+            raw[idx + 1] += float(dy)
+        mapped["raw"] = raw
+    return mapped
+
+
+def expand_box(box, image, scale=2.4):
+    height, width = image.shape[:2]
+    x1, y1, x2, y2 = [float(v) for v in box]
+    box_width = max(1.0, x2 - x1)
+    box_height = max(1.0, y2 - y1)
+    center_x = (x1 + x2) / 2.0
+    center_y = (y1 + y2) / 2.0
+    expanded_width = box_width * float(scale)
+    expanded_height = box_height * float(scale)
+    return clamp_box(
+        [
+            center_x - expanded_width / 2.0,
+            center_y - expanded_height / 2.0,
+            center_x + expanded_width / 2.0,
+            center_y + expanded_height / 2.0,
+        ],
+        width,
+        height,
+    )
+
+
+class FaceRoiPlanner:
+    def __init__(self, enabled=True, static_roi=None, history_frames=6, expand_scale=2.4, roi_input_size=(360, 480)):
+        self.enabled = bool(enabled)
+        self.static_roi = parse_roi_box(static_roi)
+        self.history_frames = max(0, int(history_frames))
+        self.expand_scale = max(1.0, float(expand_scale))
+        self.roi_input_size = tuple(int(v) for v in roi_input_size) if roi_input_size else None
+        self._recent_box = None
+        self._recent_ttl = 0
+        self._lock = threading.Lock()
+        self._last_detection = {"mode": "full_frame", "source": "none", "roi": None, "candidates": 1}
+
+    @classmethod
+    def from_env(cls):
+        return cls(
+            enabled=parse_bool(os.environ.get("FACE_ROI_ENABLED", "1")),
+            static_roi=os.environ.get("FACE_ROI_BOX", ""),
+            history_frames=_env_int("FACE_ROI_HISTORY_FRAMES", 6),
+            expand_scale=_env_float("FACE_ROI_EXPAND_SCALE", 2.4),
+            roi_input_size=(
+                _env_int("FACE_ROI_DETECTOR_WIDTH", 360),
+                _env_int("FACE_ROI_DETECTOR_HEIGHT", 480),
+            ),
+        )
+
+    def as_dict(self):
+        with self._lock:
+            recent_box = list(self._recent_box) if self._recent_box else None
+            last_detection = dict(self._last_detection)
+        return {
+            "enabled": self.enabled,
+            "static_roi": list(self.static_roi) if self.static_roi else None,
+            "history_frames": self.history_frames,
+            "expand_scale": self.expand_scale,
+            "roi_input_size": list(self.roi_input_size) if self.roi_input_size else None,
+            "recent_box": recent_box,
+            "last_detection": last_detection,
+        }
+
+    def _candidate_rois(self, image):
+        if not self.enabled:
+            return []
+        candidates = []
+        with self._lock:
+            recent_box = list(self._recent_box) if self._recent_box and self._recent_ttl > 0 else None
+        if recent_box:
+            roi = expand_box(recent_box, image, self.expand_scale)
+            if roi:
+                candidates.append(("recent", roi))
+        static_roi = resolve_roi_box(self.static_roi, image) if self.static_roi else None
+        if static_roi and static_roi not in [item[1] for item in candidates]:
+            candidates.append(("static", static_roi))
+        return candidates
+
+    def _record(self, faces, meta):
+        with self._lock:
+            self._last_detection = dict(meta)
+            if faces:
+                self._recent_box = list(max(faces, key=lambda face: face["box"][2] - face["box"][0])["box"])
+                self._recent_ttl = self.history_frames
+            elif self._recent_ttl > 0:
+                self._recent_ttl -= 1
+                if self._recent_ttl <= 0:
+                    self._recent_box = None
+
+    def record(self, faces, meta):
+        self._record(faces, meta)
+
+    def detect(self, image, detector):
+        candidates = self._candidate_rois(image)
+        for index, (source, roi) in enumerate(candidates, start=1):
+            x1, y1, x2, y2 = roi
+            crop = image[y1:y2, x1:x2]
+            faces = detector.detect(crop, input_size=self.roi_input_size)
+            if faces:
+                mapped = [offset_face(face, x1, y1) for face in faces]
+                meta = {"mode": "roi", "source": source, "roi": roi, "candidates": index}
+                self._record(mapped, meta)
+                return mapped, meta
+
+        faces = detector.detect(image)
+        meta = {"mode": "full_frame", "source": "fallback" if candidates else "none", "roi": None, "candidates": len(candidates) + 1}
+        self._record(faces, meta)
+        return faces, meta
+
+
+def detect_faces(image, detector, roi_planner=None):
+    if roi_planner is None:
+        faces = detector.detect(image)
+        return faces, {"mode": "full_frame", "source": "none", "roi": None, "candidates": 1}
+    return roi_planner.detect(image, detector)
 
 
 class FaceRecognizer:
@@ -724,6 +967,11 @@ class CameraReader:
             if not ok:
                 raise RuntimeError(f"Cannot read frame from {self.device}")
             return rotate_image(frame, self.rotate)
+
+    def set_rotation(self, rotate):
+        with self._lock:
+            self.rotate = parse_rotation(rotate)
+            return self.rotate
 
     def release(self):
         if self._cap is not None:
@@ -1137,30 +1385,50 @@ def save_unknown_face(data_dir, image, face):
     return str(path)
 
 
-def recognize_image(image, detector, recognizer, store, data_dir, quality_gate=None):
-    faces = detector.detect(image)
-    results = []
-    filtered = []
+def recognize_image(image, detector, recognizer, store, data_dir, quality_gate=None, roi_planner=None):
     event_store = FaceEventStore(data_dir)
     announcement = FaceAnnouncementConfig(data_dir).load()
     quality_gate = quality_gate or FaceQualityGate.from_env()
-    for face in faces:
-        gate_result = quality_gate.evaluate(image, face)
-        if not gate_result["accepted"]:
-            filtered.append(gate_result)
-            continue
-        embedding = recognizer.extract(image, face)
-        match = store.match(embedding)
-        add_announcement_fields(match, announcement)
-        match["box"] = face["box"]
-        match["detector_confidence"] = face.get("confidence", 0.0)
-        event = event_store.add_event(image, face, embedding, match)
-        match["event_id"] = event["event_id"]
-        match["thumb_path"] = event.get("thumb_path", "")
-        if not match["is_known"]:
-            match["photo_saved"] = save_unknown_face(data_dir, image, face)
-        results.append(match)
-    return {"faces": len(faces), "recognized": results, "filtered": filtered}
+
+    def process_faces(candidate_faces):
+        results = []
+        filtered = []
+        for face in candidate_faces:
+            gate_result = quality_gate.evaluate(image, face)
+            if not gate_result["accepted"]:
+                filtered.append(gate_result)
+                continue
+            embedding = recognizer.extract(image, face)
+            match = store.match(embedding)
+            add_announcement_fields(match, announcement)
+            match["box"] = face["box"]
+            match["detector_confidence"] = face.get("confidence", 0.0)
+            event = event_store.add_event(image, face, embedding, match)
+            match["event_id"] = event["event_id"]
+            match["thumb_path"] = event.get("thumb_path", "")
+            if not match["is_known"]:
+                match["photo_saved"] = save_unknown_face(data_dir, image, face)
+            results.append(match)
+        return results, filtered
+
+    faces, detection_meta = detect_faces(image, detector, roi_planner)
+    results, filtered = process_faces(faces)
+    if roi_planner is not None and detection_meta.get("mode") == "roi" and faces and not results:
+        full_frame_faces = detector.detect(image)
+        full_frame_meta = {
+            "mode": "full_frame",
+            "source": "quality_fallback",
+            "roi": None,
+            "candidates": int(detection_meta.get("candidates", 1)) + 1,
+        }
+        full_frame_results, full_frame_filtered = process_faces(full_frame_faces)
+        faces = full_frame_faces
+        results = full_frame_results
+        filtered = full_frame_filtered
+        detection_meta = full_frame_meta
+        roi_planner.record(faces, detection_meta)
+
+    return {"faces": len(faces), "recognized": results, "filtered": filtered, "detection": detection_meta}
 
 
 def post_webhook(url, token, payload):
@@ -1176,7 +1444,7 @@ def post_webhook(url, token, payload):
 
 
 class FacePoller(threading.Thread):
-    def __init__(self, camera, detector, recognizer, store, data_dir, webhook_url, token="", interval=1.0):
+    def __init__(self, camera, detector, recognizer, store, data_dir, webhook_url, token="", interval=1.0, roi_planner=None):
         super().__init__(daemon=True)
         self.camera = camera
         self.detector = detector
@@ -1187,13 +1455,14 @@ class FacePoller(threading.Thread):
         self.token = token
         self.interval = float(interval)
         self.cooldown = {}
+        self.roi_planner = roi_planner
 
     def run(self):
         LOG.info("Camera polling started")
         while True:
             try:
                 frame = self.camera.read()
-                result = recognize_image(frame, self.detector, self.recognizer, self.store, self.data_dir)
+                result = recognize_image(frame, self.detector, self.recognizer, self.store, self.data_dir, roi_planner=self.roi_planner)
                 for person in result["recognized"]:
                     now = time.time()
                     name = person["name"]
@@ -1223,9 +1492,10 @@ def parse_image_upload(headers, body):
     return body, None
 
 
-def make_handler(camera, detector, recognizer, store, data_dir):
+def make_handler(camera, detector, recognizer, store, data_dir, env_path=None, roi_planner=None):
     event_store = FaceEventStore(data_dir)
     announcement_config = FaceAnnouncementConfig(data_dir)
+    face_env_path = Path(env_path) if env_path else DEFAULT_FACE_ENV_PATH
 
     class SmartLabFaceHandler(BaseHTTPRequestHandler):
         server_version = "SmartLabFaceNode/0.1"
@@ -1265,6 +1535,7 @@ def make_handler(camera, detector, recognizer, store, data_dir):
                     {
                         "status": "ok",
                         "camera_device": str(camera.device),
+                        "camera_rotate": parse_rotation(getattr(camera, "rotate", 0)),
                         "known_faces": len(store.known),
                         "known_people": len(people),
                         "known_samples": sum(person.get("sample_count", 0) for person in people),
@@ -1280,10 +1551,15 @@ def make_handler(camera, detector, recognizer, store, data_dir):
                             "yunet_path": str(detector.yunet_path) if detector.yunet_path else None,
                         },
                         "quality_gate": FaceQualityGate.from_env().as_dict(),
+                        "roi": roi_planner.as_dict() if roi_planner is not None else {"enabled": False},
                         "recognizer_backend": recognizer.backend,
                         "recognizer_model": str(recognizer.model_path) if recognizer.model_path else None,
                     }
                 )
+                return
+
+            if parsed.path == "/api/camera/config":
+                self.send_json(camera_config_payload(camera, face_env_path))
                 return
 
             if parsed.path == "/api/faces/events":
@@ -1369,6 +1645,19 @@ def make_handler(camera, detector, recognizer, store, data_dir):
                     self.send_error_json(400, str(exc))
                 return
 
+            if parsed.path == "/api/camera/config":
+                try:
+                    payload = json.loads(body.decode("utf-8") or "{}")
+                    rotation = parse_rotation(payload.get("rotate", getattr(camera, "rotate", 0)))
+                    persist = parse_bool(payload.get("persist", True))
+                    if persist:
+                        set_env_value(face_env_path, "CAMERA_ROTATE", rotation)
+                    apply_camera_rotation(camera, rotation)
+                    self.send_json(camera_config_payload(camera, face_env_path, persisted=persist))
+                except Exception as exc:  # noqa: BLE001 - HTTP boundary should return JSON.
+                    self.send_error_json(400, str(exc))
+                return
+
             if parsed.path == "/api/faces/people/announcement":
                 try:
                     payload = json.loads(body.decode("utf-8") or "{}")
@@ -1398,7 +1687,7 @@ def make_handler(camera, detector, recognizer, store, data_dir):
                 try:
                     image_bytes, _ = parse_image_upload(self.headers, body)
                     image = decode_image(image_bytes)
-                    self.send_json(recognize_image(image, detector, recognizer, store, data_dir))
+                    self.send_json(recognize_image(image, detector, recognizer, store, data_dir, roi_planner=roi_planner))
                 except Exception as exc:  # noqa: BLE001 - HTTP boundary should return JSON.
                     self.send_error_json(400, str(exc))
                 return
@@ -1417,7 +1706,7 @@ def make_handler(camera, detector, recognizer, store, data_dir):
                     if not name:
                         raise ValueError("missing name")
                     image = decode_image(image_bytes)
-                    faces = detector.detect(image)
+                    faces, _detection_meta = detect_faces(image, detector, roi_planner)
                     if not faces:
                         raise ValueError("no face detected")
                     embedding = recognizer.extract(image, faces[0])
@@ -1468,6 +1757,12 @@ def build_arg_parser():
     parser.add_argument("--rotate", type=parse_rotation, default=parse_rotation(os.environ.get("CAMERA_ROTATE", "0")))
     parser.add_argument("--detector-width", type=int, default=int(os.environ.get("FACE_DETECTOR_WIDTH", "640")))
     parser.add_argument("--detector-height", type=int, default=int(os.environ.get("FACE_DETECTOR_HEIGHT", "480")))
+    parser.add_argument("--roi-enabled", default=os.environ.get("FACE_ROI_ENABLED", "1"))
+    parser.add_argument("--roi-box", default=os.environ.get("FACE_ROI_BOX", ""))
+    parser.add_argument("--roi-history-frames", type=int, default=int(os.environ.get("FACE_ROI_HISTORY_FRAMES", "6")))
+    parser.add_argument("--roi-expand-scale", type=float, default=float(os.environ.get("FACE_ROI_EXPAND_SCALE", "2.4")))
+    parser.add_argument("--roi-detector-width", type=int, default=int(os.environ.get("FACE_ROI_DETECTOR_WIDTH", "360")))
+    parser.add_argument("--roi-detector-height", type=int, default=int(os.environ.get("FACE_ROI_DETECTOR_HEIGHT", "480")))
     parser.add_argument("--data-dir", default=str(DEFAULT_DATA_DIR))
     parser.add_argument("--model-dir", default=str(DEFAULT_MODEL_DIR))
     parser.add_argument("--cascade", default=os.environ.get("FACE_CASCADE", ""))
@@ -1496,6 +1791,13 @@ def main(argv=None):
 
     camera = CameraReader(parse_camera_device(args.camera), args.width, args.height, args.fps, args.rotate)
     detector = FaceDetector(cascade_path, yunet_path, input_size=(args.detector_width, args.detector_height), score_threshold=args.detector_threshold)
+    roi_planner = FaceRoiPlanner(
+        enabled=parse_bool(args.roi_enabled),
+        static_roi=args.roi_box,
+        history_frames=args.roi_history_frames,
+        expand_scale=args.roi_expand_scale,
+        roi_input_size=(args.roi_detector_width, args.roi_detector_height),
+    )
     recognizer = FaceRecognizer(sface_path)
     store = FaceStore(data_dir, args.similarity_threshold)
 
@@ -1506,9 +1808,19 @@ def main(argv=None):
     if args.poll:
         if not args.ha_webhook:
             LOG.warning("FACE_POLL is enabled but HA_WEBHOOK is empty")
-        FacePoller(camera, detector, recognizer, store, data_dir, args.ha_webhook, args.ha_token, args.poll_interval).start()
+        FacePoller(
+            camera,
+            detector,
+            recognizer,
+            store,
+            data_dir,
+            args.ha_webhook,
+            args.ha_token,
+            args.poll_interval,
+            roi_planner=roi_planner,
+        ).start()
 
-    handler = make_handler(camera, detector, recognizer, store, data_dir)
+    handler = make_handler(camera, detector, recognizer, store, data_dir, roi_planner=roi_planner)
     server = ThreadingHTTPServer((args.host, args.port), handler)
     LOG.info("Serving SmartLab face node on %s:%s camera=%s", args.host, args.port, args.camera)
     try:

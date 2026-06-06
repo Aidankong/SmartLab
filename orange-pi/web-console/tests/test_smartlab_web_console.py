@@ -6,6 +6,7 @@ import subprocess
 import tempfile
 import threading
 import unittest
+import urllib.error
 from collections.abc import Mapping
 from pathlib import Path
 
@@ -68,12 +69,202 @@ class SmartLabWebConsoleScaffoldTests(unittest.TestCase):
         self.assertIn('id="refreshHealth" class="button primary"', html)
         self.assertIn(">刷新状态</button>", html)
         self.assertIn('id="overviewGrid" class="grid overview-grid"', html)
+        self.assertIn('id="openHomeAssistant"', html)
+        self.assertIn('target="_blank"', html)
+        self.assertIn('rel="noopener noreferrer"', html)
         self.assertIn("<h2>最近事件</h2>", html)
         self.assertIn('id="recentEvents"', html)
         self.assertIn('id="refreshDiagnostics" class="button primary"', html)
         self.assertIn(">生成诊断</button>", html)
         self.assertIn('id="diagnosticsOutput" class="log-box"', html)
         self.assertIn("尚未生成诊断", html)
+
+    def test_camera_live_modal_markup_css_and_js_contract_exists(self):
+        static_dir = MODULE_PATH.parents[0] / "static"
+        html = (static_dir / "index.html").read_text(encoding="utf-8")
+        css = (static_dir / "styles.css").read_text(encoding="utf-8")
+        js = (static_dir / "app.js").read_text(encoding="utf-8")
+
+        for element_id in (
+            "openCameraLive",
+            "cameraLiveDialog",
+            "cameraLiveImage",
+            "cameraLiveStatus",
+            "closeCameraLive",
+            "cameraRotationControls",
+            "recommendCameraRotation",
+        ):
+            self.assertIn(f'id="{element_id}"', html)
+        for degrees in (0, 90, 180, 270):
+            self.assertIn(f'data-camera-rotate="{degrees}"', html)
+        self.assertIn('role="dialog"', html)
+        self.assertIn('aria-modal="true"', html)
+        self.assertIn('hidden', html)
+        for selector in (
+            ".camera-modal-backdrop",
+            ".camera-modal",
+            ".camera-live-frame",
+            ".camera-live-frame img",
+        ):
+            self.assertIn(selector, css)
+        for function_name in (
+            "openCameraLive",
+            "closeCameraLive",
+            "refreshCameraLiveFrame",
+            "updateCameraFrameAspect",
+            "loadCameraConfig",
+            "setCameraRotation",
+        ):
+            self.assertIn(f"function {function_name}(", js)
+        self.assertIn("/api/console/camera/snapshot", js)
+        self.assertIn("/api/console/camera/config", js)
+        self.assertIn("naturalWidth", js)
+        self.assertIn("--camera-live-aspect", js)
+        self.assertIn("camera-portrait", js)
+        self.assertIn("camera-landscape", js)
+
+    def test_manual_face_upload_markup_css_and_js_contract_exists(self):
+        static_dir = MODULE_PATH.parents[0] / "static"
+        html = (static_dir / "index.html").read_text(encoding="utf-8")
+        css = (static_dir / "styles.css").read_text(encoding="utf-8")
+        js = (static_dir / "app.js").read_text(encoding="utf-8")
+
+        for element_id in (
+            "manualFaceUpload",
+            "uploadPerson",
+            "uploadNewPerson",
+            "uploadGreeting",
+            "facePhotoUpload",
+            "uploadFaceSample",
+            "captureCurrentFrameSample",
+            "faceUploadStatus",
+        ):
+            self.assertIn(f'id="{element_id}"', html)
+        self.assertIn('type="file"', html)
+        self.assertIn('accept="image/*"', html)
+        self.assertIn(".manual-upload-panel", css)
+        self.assertIn(".manual-upload-actions", css)
+        self.assertIn("function renderUploadPeople(", js)
+        self.assertIn("async function uploadFaceSample(", js)
+        self.assertIn("async function captureCurrentFrameSample(", js)
+        self.assertIn("/api/console/camera/snapshot", js)
+        self.assertIn("/api/console/faces/register", js)
+        self.assertIn("aspect-ratio: var(--camera-live-aspect", css)
+        self.assertIn("setInterval", js)
+        self.assertIn("clearInterval", js)
+
+    def test_console_js_registers_current_camera_frame_as_face_sample(self):
+        app_js = MODULE_PATH.parents[0] / "static" / "app.js"
+        script = f"""
+const fs = require("fs");
+const vm = require("vm");
+
+class Element {{
+  constructor(selector) {{
+    this.selector = selector;
+    this.value = "";
+    this.textContent = "";
+    this.className = "";
+    this.disabled = false;
+    this.attributes = {{}};
+    this.listeners = {{}};
+    this.files = [];
+    this.classList = {{ toggle() {{}}, remove() {{}}, add() {{}}, contains() {{ return false; }} }};
+  }}
+  addEventListener(type, listener) {{ this.listeners[type] = listener; }}
+  setAttribute(name, value) {{ this.attributes[name] = String(value); }}
+  removeAttribute(name) {{ delete this.attributes[name]; }}
+  focus() {{}}
+}}
+
+const elements = new Map();
+function element(selector) {{
+  if (!elements.has(selector)) {{
+    elements.set(selector, new Element(selector));
+  }}
+  return elements.get(selector);
+}}
+
+class TestFormData {{
+  constructor() {{ this.entries = []; }}
+  append(name, value, filename) {{
+    this.entries.push({{
+      name,
+      valueType: value && value.type ? value.type : typeof value,
+      valueText: typeof value === "string" ? value : "",
+      filename: filename || ""
+    }});
+  }}
+}}
+
+const calls = [];
+const context = {{
+  console,
+  Date,
+  JSON,
+  encodeURIComponent,
+  FormData: TestFormData,
+  localStorage: {{ getItem() {{ return null; }}, setItem() {{}}, removeItem() {{}} }},
+  document: {{
+    querySelector: element,
+    querySelectorAll: () => [],
+    addEventListener: () => {{}}
+  }},
+  fetch: async (path, options = {{}}) => {{
+    calls.push({{ path, method: options.method || "GET", headers: options.headers || {{}}, body: options.body || null }});
+    if (String(path).startsWith("/api/console/camera/snapshot")) {{
+      return {{ ok: true, status: 200, blob: async () => ({{ type: "image/jpeg", size: 2048 }}) }};
+    }}
+    if (path === "/api/console/faces/register") {{
+      return {{ ok: true, status: 200, text: async () => JSON.stringify({{ ok: true, name: "aidan", faces: 1 }}) }};
+    }}
+    throw new Error(`unexpected path ${{path}}`);
+  }}
+}};
+
+vm.createContext(context);
+vm.runInContext(fs.readFileSync({json.dumps(str(app_js))}, "utf8"), context);
+
+(async () => {{
+  element("#adminToken").value = "face-token";
+  element("#uploadPerson").value = "aidan";
+  element("#uploadGreeting").value = "欢迎回来";
+  context.refreshFaces = async () => calls.push({{ path: "refreshFaces" }});
+  await context.captureCurrentFrameSample();
+  const registerCall = calls.find((call) => call.path === "/api/console/faces/register");
+  process.stdout.write(JSON.stringify({{
+    paths: calls.map((call) => call.path),
+    registerHeaders: registerCall.headers,
+    formEntries: registerCall.body.entries,
+    statusText: element("#faceUploadStatus").textContent,
+    buttonDisabled: element("#captureCurrentFrameSample").disabled
+  }}));
+}})().catch((error) => {{
+  console.error(error && error.stack ? error.stack : error);
+  process.exit(1);
+}});
+"""
+        result = subprocess.run(
+            ["node", "-e", script],
+            check=True,
+            capture_output=True,
+            encoding="utf-8",
+            text=True,
+        )
+        payload = json.loads(result.stdout)
+
+        self.assertTrue(payload["paths"][0].startswith("/api/console/camera/snapshot"))
+        self.assertIn("/api/console/faces/register", payload["paths"])
+        self.assertIn("refreshFaces", payload["paths"])
+        self.assertEqual(payload["registerHeaders"]["X-SmartLab-Admin-Token"], "face-token")
+        self.assertIn({"name": "name", "valueType": "string", "valueText": "aidan", "filename": ""}, payload["formEntries"])
+        self.assertIn({"name": "greeting", "valueType": "string", "valueText": "欢迎回来", "filename": ""}, payload["formEntries"])
+        self.assertIn(
+            {"name": "image", "valueType": "image/jpeg", "valueText": "", "filename": "current-camera-frame.jpg"},
+            payload["formEntries"],
+        )
+        self.assertFalse(payload["buttonDisabled"])
+        self.assertIn("1", payload["statusText"])
 
     def test_css_uses_non_marketing_operational_layout(self):
         static_dir = MODULE_PATH.parents[0] / "static"
@@ -154,14 +345,104 @@ class SmartLabWebConsoleScaffoldTests(unittest.TestCase):
         self.assertIn("badge-ok", js)
         self.assertIn("badge-danger", js)
         self.assertIn("function renderOverview(health, lastRefreshText)", js)
+        self.assertIn("function renderHomeAssistantCard(", js)
+        self.assertIn("function setHomeAssistantLink(", js)
+        self.assertIn("function isHttpUrl(", js)
         self.assertIn("function refreshHealth()", js)
         self.assertIn('apiJson("/api/console/health", {}, true)', js)
+        self.assertIn('qs("#openHomeAssistant")', js)
+        self.assertIn('rel="noopener noreferrer"', js)
+        self.assertIn('target="_blank"', js)
         self.assertIn("function refreshDiagnostics()", js)
         self.assertIn('apiJson("/api/console/diagnostics", {}, true)', js)
         self.assertIn("JSON.stringify", js)
         self.assertIn("诊断失败：", js)
         self.assertIn('qs("#refreshHealth")', js)
         self.assertIn('qs("#refreshDiagnostics")', js)
+
+    def test_console_js_updates_homeassistant_link_from_health_payload(self):
+        app_js = MODULE_PATH.parents[0] / "static" / "app.js"
+        script = f"""
+const fs = require("fs");
+const vm = require("vm");
+
+class Element {{
+  constructor(selector) {{
+    this.selector = selector;
+    this.textContent = "";
+    this.innerHTML = "";
+    this.href = "";
+    this.attributes = {{}};
+    this.classList = {{
+      classes: new Set(["disabled"]),
+      add(name) {{ this.classes.add(name); }},
+      remove(name) {{ this.classes.delete(name); }},
+      toggle(name, value) {{ value ? this.classes.add(name) : this.classes.delete(name); }},
+      contains(name) {{ return this.classes.has(name); }}
+    }};
+  }}
+  setAttribute(name, value) {{ this.attributes[name] = String(value); }}
+  removeAttribute(name) {{ delete this.attributes[name]; if (name === "href") this.href = ""; }}
+}}
+
+const elements = new Map();
+function element(selector) {{
+  if (!elements.has(selector)) {{
+    elements.set(selector, new Element(selector));
+  }}
+  return elements.get(selector);
+}}
+
+const context = {{
+  console,
+  Date,
+  JSON,
+  document: {{
+    querySelector: element,
+    querySelectorAll: () => [],
+    addEventListener: () => {{}}
+  }},
+  localStorage: {{ getItem() {{ return null; }}, setItem() {{}}, removeItem() {{}} }}
+}};
+
+vm.createContext(context);
+vm.runInContext(fs.readFileSync({json.dumps(str(app_js))}, "utf8"), context);
+context.renderOverview({{
+  ok: true,
+  orange_pi: {{ status: "ok", ip: "192.168.50.55", uptime: "up" }},
+  homeassistant: {{
+    status: "auth_required",
+    url: "http://192.168.50.55:8123",
+    configured_url: "http://127.0.0.1:8123",
+    http_status: 401
+  }},
+  face: {{ status: "ok", detector: {{}}, roi: {{}} }}
+}}, "fresh");
+
+process.stdout.write(JSON.stringify({{
+  href: element("#openHomeAssistant").href,
+  ariaDisabled: element("#openHomeAssistant").attributes["aria-disabled"],
+  disabled: element("#openHomeAssistant").classList.contains("disabled"),
+  overviewHtml: element("#overviewGrid").innerHTML
+}}));
+"""
+        result = subprocess.run(
+            ["node", "-e", script],
+            check=True,
+            capture_output=True,
+            encoding="utf-8",
+            text=True,
+        )
+        payload = json.loads(result.stdout)
+
+        self.assertEqual(payload["href"], "http://192.168.50.55:8123")
+        self.assertEqual(payload["ariaDisabled"], "false")
+        self.assertFalse(payload["disabled"])
+        self.assertIn("Open HA", payload["overviewHtml"])
+        self.assertIn("http://192.168.50.55:8123", payload["overviewHtml"])
+        self.assertIn("http://127.0.0.1:8123", payload["overviewHtml"])
+        self.assertIn("在线/需登录", payload["overviewHtml"])
+        self.assertIn("在线，打开后用 HA 账号登录", payload["overviewHtml"])
 
     def test_faces_workbench_markup_exists(self):
         static_dir = MODULE_PATH.parents[0] / "static"
@@ -284,7 +565,6 @@ class SmartLabWebConsoleScaffoldTests(unittest.TestCase):
         )
         self.assertNotIn('id="knownAnnouncement"', html)
         self.assertNotIn('id="strangerAnnouncement"', html)
-        self.assertNotIn("localStorage", html)
         self.assertNotIn("sessionStorage", html)
 
     def test_announcements_and_device_task10_js_contract_exists(self):
@@ -302,17 +582,20 @@ class SmartLabWebConsoleScaffoldTests(unittest.TestCase):
             "adminTokenHeaders",
             "setAnnouncementStatus",
             "setServiceRestartStatus",
+            "loadStoredAdminToken",
+            "persistAdminToken",
         ):
             self.assertIn(f"function {function_name}(", js)
         self.assertIn('apiJson("/api/console/announcements"', js)
         self.assertIn('apiJson("/api/console/announcements/preview"', js)
         self.assertIn('apiJson("/api/console/service/restart"', js)
         self.assertIn('"X-SmartLab-Admin-Token"', js)
+        self.assertIn("localStorage", js)
+        self.assertIn("SMARTLAB_ADMIN_TOKEN_STORAGE_KEY", js)
         self.assertIn("escapeHtml", js)
-        self.assertNotIn("localStorage", js)
         self.assertNotIn("sessionStorage", js)
 
-    def test_console_js_apply_queue_posts_session_token_header_without_persistence(self):
+    def test_console_js_apply_queue_posts_remembered_token_header(self):
         app_js = MODULE_PATH.parents[0] / "static" / "app.js"
         script = f"""
 const fs = require("fs");
@@ -351,10 +634,11 @@ const context = {{
   Date,
   JSON,
   encodeURIComponent,
-  localStorage: new Proxy({{}}, {{
-    get() {{ throw new Error("localStorage must not be used"); }},
-    set() {{ throw new Error("localStorage must not be used"); }}
-  }}),
+  localStorage: {{
+    getItem() {{ return null; }},
+    setItem() {{}},
+    removeItem() {{}}
+  }},
   sessionStorage: new Proxy({{}}, {{
     get() {{ throw new Error("sessionStorage must not be used"); }},
     set() {{ throw new Error("sessionStorage must not be used"); }}
@@ -412,6 +696,82 @@ vm.runInContext(fs.readFileSync({json.dumps(str(app_js))}, "utf8"), context);
         self.assertEqual(apply_call["headers"]["X-SmartLab-Admin-Token"], "face-token")
         self.assertEqual(json.loads(apply_call["body"]), {"items": [{"event_id": "evt1", "action": "keep_unknown"}]})
         self.assertEqual(payload["queue"], [])
+
+    def test_console_js_remembers_admin_token_in_local_storage(self):
+        app_js = MODULE_PATH.parents[0] / "static" / "app.js"
+        script = f"""
+const fs = require("fs");
+const vm = require("vm");
+
+class Element {{
+  constructor(selector) {{
+    this.selector = selector;
+    this.value = "";
+    this.listeners = {{}};
+    this.classList = {{ contains: () => false, toggle() {{}}, remove() {{}}, add() {{}} }};
+  }}
+  addEventListener(type, listener) {{ this.listeners[type] = listener; }}
+  setAttribute() {{}}
+  removeAttribute() {{}}
+}}
+
+const elements = new Map();
+function element(selector) {{
+  if (!elements.has(selector)) {{
+    elements.set(selector, new Element(selector));
+  }}
+  return elements.get(selector);
+}}
+
+const store = {{ "smartlab.adminToken": "remembered-token" }};
+const context = {{
+  console,
+  Date,
+  JSON,
+  encodeURIComponent,
+  FormData: class {{}},
+  localStorage: {{
+    getItem(key) {{ return Object.prototype.hasOwnProperty.call(store, key) ? store[key] : null; }},
+    setItem(key, value) {{ store[key] = String(value); }},
+    removeItem(key) {{ delete store[key]; }}
+  }},
+  document: {{
+    querySelector: element,
+    querySelectorAll: () => [],
+    addEventListener: () => {{}}
+  }},
+  fetch: async () => {{ throw new Error("fetch should not be called"); }}
+}};
+
+vm.createContext(context);
+vm.runInContext(fs.readFileSync({json.dumps(str(app_js))}, "utf8"), context);
+
+context.loadStoredAdminToken();
+const input = element("#adminToken");
+const loaded = input.value;
+input.value = "new-token";
+context.persistAdminToken();
+const saved = store["smartlab.adminToken"];
+input.value = "";
+context.persistAdminToken();
+process.stdout.write(JSON.stringify({{
+  loaded,
+  saved,
+  hasToken: Object.prototype.hasOwnProperty.call(store, "smartlab.adminToken")
+}}));
+"""
+        result = subprocess.run(
+            ["node", "-e", script],
+            check=True,
+            capture_output=True,
+            encoding="utf-8",
+            text=True,
+        )
+        payload = json.loads(result.stdout)
+
+        self.assertEqual(payload["loaded"], "remembered-token")
+        self.assertEqual(payload["saved"], "new-token")
+        self.assertFalse(payload["hasToken"])
 
     def test_console_js_renders_announcement_overrides_with_escaping_and_clear_controls(self):
         app_js = MODULE_PATH.parents[0] / "static" / "app.js"
@@ -768,8 +1128,16 @@ vm.runInContext(fs.readFileSync({json.dumps(str(app_js))}, "utf8"), context);
 
 vm.runInContext(`
 renderDeviceSummary({{
-  orange_pi: {{ status: "ok", ip: "192.168.10.55", uptime: "up 4 hours" }},
-  face: {{ status: "degraded", camera_status: "connected", camera_fps: 5, detector: {{ backend: "<opencv>" }} }},
+  orange_pi: {{ status: "ok", ip: "192.168.50.55", uptime: "up 4 hours" }},
+  face: {{
+    status: "degraded",
+    api_base: "http://192.168.50.50:5000",
+    camera_device: "/dev/video52",
+    camera_status: "connected",
+    camera_fps: 5,
+    detector: {{ backend: "<opencv>" }},
+    recognizer_backend: "<sface>"
+  }},
   homeassistant: {{ status: "ok" }}
 }});
 `, context);
@@ -788,11 +1156,14 @@ process.stdout.write(JSON.stringify({{
         )
         payload = json.loads(result.stdout)
 
-        self.assertIn("192.168.10.55", payload["networkHtml"])
+        self.assertIn("192.168.50.55", payload["networkHtml"])
         self.assertIn("ok", payload["networkHtml"])
         self.assertIn("5 FPS", payload["cameraHtml"])
         self.assertIn("connected", payload["cameraHtml"])
+        self.assertIn("/dev/video52", payload["cameraHtml"])
+        self.assertIn("192.168.50.50", payload["cameraHtml"])
         self.assertIn("&lt;opencv&gt;", payload["cameraHtml"])
+        self.assertIn("&lt;sface&gt;", payload["cameraHtml"])
 
     def test_handler_routes_singular_service_restart_payload(self):
         calls = []
@@ -2387,7 +2758,7 @@ vm.runInContext(fs.readFileSync({json.dumps(str(app_js))}, "utf8"), context);
         )
 
         self.assertIn('param(', script)
-        self.assertIn('"http://192.168.10.55:8088/"', script)
+        self.assertIn('"http://192.168.50.55:8088/"', script)
         self.assertIn('"SmartLab Web Console"', script)
         self.assertIn('"SmartLab 控制台"', script)
         self.assertIn('GetFolderPath("Desktop")', script)
@@ -2406,7 +2777,7 @@ vm.runInContext(fs.readFileSync({json.dumps(str(app_js))}, "utf8"), context);
             "smartlab-web-console.service",
             "/etc/smartlab/web-console.env",
             "SMARTLAB_CONSOLE_ADMIN_TOKEN",
-            "http://192.168.10.55:8088/",
+            "http://192.168.50.55:8088/",
             "http://127.0.0.1:8123",
             "http://127.0.0.1:5000",
             "/etc/smartlab/announcements.json",
@@ -2551,6 +2922,40 @@ vm.runInContext(fs.readFileSync({json.dumps(str(app_js))}, "utf8"), context);
             },
         )
 
+    def test_console_camera_config_proxy_gets_and_sets_rotation(self):
+        config = self.mod.ConsoleConfig(face_api_base="http://face.local:5000")
+        calls = []
+
+        def fake_fetch(url, method="GET", payload=None, timeout=5):
+            calls.append((url, method, payload, timeout))
+            return {"ok": True, "rotate": 90, "allowed_rotations": [0, 90, 180, 270]}
+
+        current = self.mod.console_get_camera_config(config, fetcher=fake_fetch)
+        changed = self.mod.console_set_camera_config(config, {"rotate": "270"}, fetcher=fake_fetch)
+
+        self.assertEqual(current["rotate"], 90)
+        self.assertEqual(changed["rotate"], 90)
+        self.assertEqual(
+            calls,
+            [
+                ("http://face.local:5000/api/camera/config", "GET", None, 6),
+                ("http://face.local:5000/api/camera/config", "POST", {"rotate": 270}, 10),
+            ],
+        )
+
+    def test_console_camera_config_proxy_rejects_invalid_rotation_before_post(self):
+        config = self.mod.ConsoleConfig(face_api_base="http://face.local:5000")
+        calls = []
+
+        with self.assertRaises(ValueError):
+            self.mod.console_set_camera_config(
+                config,
+                {"rotate": 45},
+                fetcher=lambda *args, **kwargs: calls.append((args, kwargs)),
+            )
+
+        self.assertEqual(calls, [])
+
     def test_console_announcement_preview_publishes_utf8_tts_message(self):
         calls = []
         config = self.mod.ConsoleConfig(
@@ -2629,7 +3034,7 @@ vm.runInContext(fs.readFileSync({json.dumps(str(app_js))}, "utf8"), context);
 
         def fake_command(parts):
             if parts == ["hostname", "-I"]:
-                return {"ok": True, "stdout": "192.168.10.55\n", "stderr": ""}
+                return {"ok": True, "stdout": "192.168.50.55\n", "stderr": ""}
             if parts == ["uptime", "-p"]:
                 return {"ok": True, "stdout": "up 2 hours\n", "stderr": ""}
             return {"ok": True, "stdout": "", "stderr": ""}
@@ -2639,9 +3044,101 @@ vm.runInContext(fs.readFileSync({json.dumps(str(app_js))}, "utf8"), context);
         )
 
         self.assertTrue(health["ok"])
-        self.assertEqual(health["orange_pi"]["ip"], "192.168.10.55")
+        self.assertEqual(health["orange_pi"]["ip"], "192.168.50.55")
         self.assertEqual(health["face"]["known_people"], 1)
         self.assertEqual(health["homeassistant"]["status"], "ok")
+
+    def test_build_health_marks_homeassistant_unauthorized_as_reachable_auth_required(self):
+        config = self.mod.ConsoleConfig()
+
+        def fake_fetch(url, **kwargs):
+            if url.endswith(":5000/api/health"):
+                return {"status": "ok"}
+            if url.endswith(":8123/api/"):
+                raise urllib.error.HTTPError(url, 401, "Unauthorized", {}, None)
+            raise AssertionError(f"unexpected URL: {url}")
+
+        def fake_command(parts):
+            return {"ok": True, "stdout": "", "stderr": ""}
+
+        health = self.mod.build_health(
+            config, fetcher=fake_fetch, command_runner=fake_command
+        )
+
+        self.assertTrue(health["ok"])
+        self.assertEqual(health["homeassistant"]["status"], "auth_required")
+        self.assertTrue(health["homeassistant"]["reachable"])
+        self.assertTrue(health["homeassistant"]["auth_required"])
+        self.assertEqual(health["homeassistant"]["http_status"], 401)
+        self.assertNotIn("homeassistant", health.get("errors", {}))
+
+    def test_build_health_uses_request_host_for_loopback_homeassistant_link(self):
+        config = self.mod.ConsoleConfig(ha_base="http://127.0.0.1:8123")
+
+        def fake_fetch(url, **kwargs):
+            if url.endswith(":5000/api/health"):
+                return {"status": "ok"}
+            if url.endswith(":8123/api/"):
+                raise urllib.error.HTTPError(url, 401, "Unauthorized", {}, None)
+            raise AssertionError(f"unexpected URL: {url}")
+
+        def fake_command(parts):
+            return {"ok": True, "stdout": "", "stderr": ""}
+
+        health = self.mod.build_health(
+            config,
+            fetcher=fake_fetch,
+            command_runner=fake_command,
+            request_host="192.168.50.55:8088",
+        )
+
+        self.assertEqual(health["homeassistant"]["url"], "http://192.168.50.55:8123")
+        self.assertEqual(
+            health["homeassistant"]["configured_url"],
+            "http://127.0.0.1:8123",
+        )
+
+    def test_build_health_exposes_face_api_camera_and_recognizer_details(self):
+        config = self.mod.ConsoleConfig(face_api_base="http://192.168.50.50:5000")
+
+        def fake_fetch(url, **kwargs):
+            if url == "http://192.168.50.50:5000/api/health":
+                return {
+                    "status": "ok",
+                    "camera_device": "/dev/video52",
+                    "camera_status": "ok",
+                    "recognizer_backend": "opencv_sface",
+                    "recognizer_model": "/opt/smartlab-face/models/face_recognition_sface_2021dec.onnx",
+                    "quality_gate": {"min_face_width": 56},
+                    "detector": {"backend": "opencv_yunet"},
+                    "roi": {
+                        "enabled": True,
+                        "roi_input_size": [360, 480],
+                        "last_detection": {"mode": "roi", "source": "recent"},
+                    },
+                }
+            if url.endswith(":8123/api/"):
+                return {"message": "API running."}
+            raise AssertionError(f"unexpected URL: {url}")
+
+        def fake_command(parts):
+            return {"ok": True, "stdout": "", "stderr": ""}
+
+        health = self.mod.build_health(
+            config, fetcher=fake_fetch, command_runner=fake_command
+        )
+
+        self.assertEqual(health["face"]["api_base"], "http://192.168.50.50:5000")
+        self.assertEqual(health["face"]["camera_device"], "/dev/video52")
+        self.assertEqual(health["face"]["camera_status"], "ok")
+        self.assertEqual(health["face"]["recognizer_backend"], "opencv_sface")
+        self.assertEqual(
+            health["face"]["recognizer_model"],
+            "/opt/smartlab-face/models/face_recognition_sface_2021dec.onnx",
+        )
+        self.assertEqual(health["face"]["quality_gate"]["min_face_width"], 56)
+        self.assertEqual(health["face"]["roi"]["roi_input_size"], [360, 480])
+        self.assertEqual(health["face"]["roi"]["last_detection"]["mode"], "roi")
 
     def test_build_health_degrades_when_face_api_is_down(self):
         config = self.mod.ConsoleConfig()
@@ -2835,6 +3332,71 @@ vm.runInContext(fs.readFileSync({json.dumps(str(app_js))}, "utf8"), context);
             calls[0][2],
             {"items": [{"event_id": "evt1", "action": "keep_unknown"}]},
         )
+
+    def test_face_proxy_register_sample_posts_raw_multipart_to_face_api(self):
+        calls = []
+        config = self.mod.ConsoleConfig(face_api_base="http://face.local:5000")
+        body = (
+            b"--x\r\n"
+            b'Content-Disposition: form-data; name="name"\r\n\r\n'
+            b"aidan\r\n"
+            b"--x\r\n"
+            b'Content-Disposition: form-data; name="image"; filename="face.jpg"\r\n'
+            b"Content-Type: image/jpeg\r\n\r\n"
+            b"\xff\xd8\xff\r\n"
+            b"--x--\r\n"
+        )
+
+        class FakeResponse:
+            headers = {"Content-Type": "application/json"}
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, exc_type, exc, tb):
+                return False
+
+            def read(self):
+                return b'{"status":"ok","name":"aidan","faces":1}'
+
+        def fake_urlopen(request, timeout):
+            calls.append((request.full_url, request.get_method(), dict(request.header_items()), request.data, timeout))
+            return FakeResponse()
+
+        result = self.mod.console_register_face_sample(
+            config,
+            "multipart/form-data; boundary=x",
+            body,
+            urlopen=fake_urlopen,
+        )
+
+        self.assertEqual(result, {"status": "ok", "name": "aidan", "faces": 1})
+        self.assertEqual(calls[0][0], "http://face.local:5000/api/register")
+        self.assertEqual(calls[0][1], "POST")
+        self.assertEqual(calls[0][3], body)
+        self.assertEqual(calls[0][4], 20)
+        self.assertEqual(calls[0][2]["Content-type"], "multipart/form-data; boundary=x")
+
+    def test_face_proxy_register_sample_rejects_non_multipart_and_oversized_body(self):
+        config = self.mod.ConsoleConfig(face_api_base="http://face.local:5000")
+
+        def fake_urlopen(*args, **kwargs):
+            raise AssertionError("invalid upload should not be posted")
+
+        with self.assertRaises(ValueError):
+            self.mod.console_register_face_sample(
+                config,
+                "application/json",
+                b"{}",
+                urlopen=fake_urlopen,
+            )
+        with self.assertRaises(ValueError):
+            self.mod.console_register_face_sample(
+                config,
+                "multipart/form-data; boundary=x",
+                b"x" * (self.mod.MAX_FACE_UPLOAD_BYTES + 1),
+                urlopen=fake_urlopen,
+            )
 
     def test_face_proxy_annotation_items_reject_invalid_inputs(self):
         config = self.mod.ConsoleConfig(face_api_base="http://face.local:5000")
@@ -3062,15 +3624,27 @@ vm.runInContext(fs.readFileSync({json.dumps(str(app_js))}, "utf8"), context);
                 static_dir=Path(static_dir),
             )
             original_build_health = self.mod.build_health
-            self.mod.build_health = lambda _config: {"ok": True, "source": "test"}
+            calls = []
+
+            def fake_build_health(_config, **kwargs):
+                calls.append(kwargs.get("request_host"))
+                return {"ok": True, "source": "test"}
+
+            self.mod.build_health = fake_build_health
             try:
-                response = self._request_from_handler(config, "GET", "/api/console/health")
+                response = self._request_from_handler(
+                    config,
+                    "GET",
+                    "/api/console/health",
+                    headers={"Host": "192.168.50.55:8088"},
+                )
             finally:
                 self.mod.build_health = original_build_health
 
         self.assertEqual(response["status"], 200)
         self.assertEqual(response["content_type"], "application/json; charset=utf-8")
         self.assertEqual(json.loads(response["body"].decode("utf-8")), {"ok": True, "source": "test"})
+        self.assertEqual(calls, ["192.168.50.55:8088"])
 
     def test_handler_static_missing_file_returns_json_404(self):
         with tempfile.TemporaryDirectory() as static_dir:
@@ -3320,6 +3894,63 @@ vm.runInContext(fs.readFileSync({json.dumps(str(app_js))}, "utf8"), context);
         self.assertEqual(response["status"], 200)
         self.assertEqual(calls, [[{"event_id": "evt1", "action": "keep_unknown"}]])
 
+    def test_handler_rejects_non_loopback_face_register_without_token(self):
+        calls = []
+        config = self.mod.ConsoleConfig(admin_token="")
+        original_register = getattr(self.mod, "console_register_face_sample", None)
+        self.mod.console_register_face_sample = (
+            lambda _config, content_type, body: calls.append((content_type, body)) or {"ok": True}
+        )
+        try:
+            response = self._request_from_handler(
+                config,
+                "POST",
+                "/api/console/faces/register",
+                body=b"--x--\r\n",
+                headers={"Content-Type": "multipart/form-data; boundary=x"},
+                client_address=("192.0.2.10", 43000),
+            )
+        finally:
+            if original_register is None:
+                delattr(self.mod, "console_register_face_sample")
+            else:
+                self.mod.console_register_face_sample = original_register
+
+        payload = json.loads(response["body"].decode("utf-8"))
+        self.assertEqual(response["status"], 403)
+        self.assertEqual(payload["code"], "forbidden")
+        self.assertEqual(calls, [])
+
+    def test_handler_allows_non_loopback_face_register_with_token(self):
+        calls = []
+        config = self.mod.ConsoleConfig(admin_token="secret-token")
+        original_register = getattr(self.mod, "console_register_face_sample", None)
+        self.mod.console_register_face_sample = (
+            lambda _config, content_type, body: calls.append((content_type, body))
+            or {"status": "ok", "name": "aidan", "faces": 1}
+        )
+        try:
+            response = self._request_from_handler(
+                config,
+                "POST",
+                "/api/console/faces/register",
+                body=b"--x--\r\n",
+                headers={
+                    "Content-Type": "multipart/form-data; boundary=x",
+                    "X-SmartLab-Admin-Token": "secret-token",
+                },
+                client_address=("192.0.2.10", 43000),
+            )
+        finally:
+            if original_register is None:
+                delattr(self.mod, "console_register_face_sample")
+            else:
+                self.mod.console_register_face_sample = original_register
+
+        self.assertEqual(response["status"], 200)
+        self.assertEqual(calls, [("multipart/form-data; boundary=x", b"--x--\r\n")])
+        self.assertEqual(json.loads(response["body"].decode("utf-8"))["name"], "aidan")
+
     def test_handler_routes_announcement_preview_before_save(self):
         calls = []
         config = self.mod.ConsoleConfig()
@@ -3439,6 +4070,92 @@ vm.runInContext(fs.readFileSync({json.dumps(str(app_js))}, "utf8"), context);
         self.assertEqual(response["status"], 200)
         self.assertEqual(response["content_type"], "image/jpeg")
         self.assertEqual(response["body"], b"image-bytes")
+
+    def test_handler_proxies_camera_snapshot_from_face_api(self):
+        config = self.mod.ConsoleConfig(face_api_base="http://face.local:5000")
+        calls = []
+
+        def fake_fetch_bytes(url, timeout=5, max_bytes=None):
+            calls.append((url, timeout, max_bytes))
+            return b"snapshot-bytes", {"Content-Type": "image/jpeg"}
+
+        original_fetch_bytes = self.mod.fetch_bytes
+        self.mod.fetch_bytes = fake_fetch_bytes
+        try:
+            response = self._request_from_handler(
+                config,
+                "GET",
+                "/api/console/camera/snapshot",
+            )
+        finally:
+            self.mod.fetch_bytes = original_fetch_bytes
+
+        self.assertEqual(response["status"], 200)
+        self.assertEqual(response["content_type"], "image/jpeg")
+        self.assertEqual(response["body"], b"snapshot-bytes")
+        self.assertEqual(
+            calls,
+            [("http://face.local:5000/api/snapshot", 10, self.mod.MAX_IMAGE_BYTES)],
+        )
+
+    def test_handler_camera_config_get_and_post_proxy_to_face_api(self):
+        config = self.mod.ConsoleConfig(face_api_base="http://face.local:5000", admin_token="")
+        calls = []
+
+        original_get = getattr(self.mod, "console_get_camera_config", None)
+        original_set = getattr(self.mod, "console_set_camera_config", None)
+        self.mod.console_get_camera_config = lambda _config: calls.append(("GET", None)) or {"ok": True, "rotate": 0}
+        self.mod.console_set_camera_config = (
+            lambda _config, payload: calls.append(("POST", payload)) or {"ok": True, "rotate": 90}
+        )
+        try:
+            get_response = self._request_from_handler(config, "GET", "/api/console/camera/config")
+            post_response = self._request_from_handler(
+                config,
+                "POST",
+                "/api/console/camera/config",
+                body=json.dumps({"rotate": 90}).encode("utf-8"),
+                headers={"Content-Type": "application/json"},
+                client_address=("192.0.2.10", 43000),
+            )
+        finally:
+            if original_get is None:
+                delattr(self.mod, "console_get_camera_config")
+            else:
+                self.mod.console_get_camera_config = original_get
+            if original_set is None:
+                delattr(self.mod, "console_set_camera_config")
+            else:
+                self.mod.console_set_camera_config = original_set
+
+        self.assertEqual(get_response["status"], 200)
+        self.assertEqual(post_response["status"], 200)
+        self.assertEqual(calls, [("GET", None), ("POST", {"rotate": 90})])
+
+    def test_handler_camera_config_post_requires_configured_admin_token(self):
+        config = self.mod.ConsoleConfig(face_api_base="http://face.local:5000", admin_token="secret")
+        calls = []
+        original_set = getattr(self.mod, "console_set_camera_config", None)
+        self.mod.console_set_camera_config = lambda _config, payload: calls.append(payload) or {"ok": True}
+        try:
+            response = self._request_from_handler(
+                config,
+                "POST",
+                "/api/console/camera/config",
+                body=json.dumps({"rotate": 90}).encode("utf-8"),
+                headers={"Content-Type": "application/json"},
+                client_address=("192.0.2.10", 43000),
+            )
+        finally:
+            if original_set is None:
+                delattr(self.mod, "console_set_camera_config")
+            else:
+                self.mod.console_set_camera_config = original_set
+
+        payload = json.loads(response["body"].decode("utf-8"))
+        self.assertEqual(response["status"], 403)
+        self.assertEqual(payload["code"], "forbidden")
+        self.assertEqual(calls, [])
 
     def test_handler_proxy_reports_oversized_image_as_request_failed(self):
         config = self.mod.ConsoleConfig(face_api_base="http://face.local:5000")

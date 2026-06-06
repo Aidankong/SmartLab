@@ -6,6 +6,7 @@ QoS 0 directly over a socket and invokes the local audio command for alerts.
 """
 
 import argparse
+import hashlib
 import json
 import logging
 import os
@@ -24,7 +25,8 @@ DEFAULT_PIPER_BIN = "/opt/piper/runtime/piper"
 DEFAULT_PIPER_MODEL = "/opt/piper/voices/zh_CN-huayan-medium.onnx"
 DEFAULT_PIPER_ESPEAK_DATA = "/opt/piper/runtime/espeak-ng-data"
 DEFAULT_PULSE_SERVER = "unix:/tmp/pulse-socket"
-DEFAULT_PIPER_LEAD_SILENCE_SECONDS = 1.5
+DEFAULT_PIPER_LEAD_SILENCE_SECONDS = 0.2
+DEFAULT_TTS_CACHE_DIR = "/tmp/smartlab-tts-cache"
 FALLBACK_MESSAGES = {
     "face_known": "欢迎回来",
     "face_unknown": "注意，检测到陌生人进入实验室",
@@ -225,11 +227,34 @@ def add_leading_silence(source_file, output_file, seconds):
         output.writeframes(frames)
 
 
+def piper_cache_path(message, args):
+    if getattr(args, "no_tts_cache", False):
+        return None
+    cache_dir = str(getattr(args, "tts_cache_dir", "") or "").strip()
+    if not cache_dir:
+        return None
+    key_payload = {
+        "engine": "piper",
+        "message": str(message),
+        "model": str(getattr(args, "piper_model", "")),
+        "espeak_data": str(getattr(args, "piper_espeak_data", "")),
+    }
+    key = hashlib.sha256(
+        json.dumps(key_payload, ensure_ascii=False, sort_keys=True).encode("utf-8")
+    ).hexdigest()
+    return Path(cache_dir) / f"{key}.wav"
+
+
 def play_with_piper(message, args):
     padded_file = None
-    with tempfile.NamedTemporaryFile(prefix="smartlab-piper-", suffix=".wav", delete=False) as wav:
-        output_file = wav.name
-    try:
+    temp_files = []
+    cache_path = piper_cache_path(message, args)
+    if cache_path and cache_path.exists() and cache_path.stat().st_size > 44:
+        output_file = str(cache_path)
+    else:
+        with tempfile.NamedTemporaryFile(prefix="smartlab-piper-", suffix=".wav", delete=False) as wav:
+            output_file = wav.name
+        temp_files.append(output_file)
         command = build_piper_command(message, output_file, args.piper_bin, args.piper_model, args.piper_espeak_data)
         env = os.environ.copy()
         env["LD_LIBRARY_PATH"] = str(Path(args.piper_bin).resolve().parent)
@@ -242,23 +267,30 @@ def play_with_piper(message, args):
             check=True,
             env=env,
         )
+        if cache_path:
+            cache_path.parent.mkdir(parents=True, exist_ok=True)
+            temp_cache = cache_path.with_name(f".{cache_path.name}.{os.getpid()}.tmp")
+            temp_cache.write_bytes(Path(output_file).read_bytes())
+            os.replace(temp_cache, cache_path)
+            output_file = str(cache_path)
+    try:
         play_env = os.environ.copy()
         play_env["PULSE_SERVER"] = args.pulse_server
         play_file = output_file
         if args.piper_lead_silence_seconds > 0:
             with tempfile.NamedTemporaryFile(prefix="smartlab-piper-padded-", suffix=".wav", delete=False) as wav:
                 padded_file = wav.name
+            temp_files.append(padded_file)
             add_leading_silence(output_file, padded_file, args.piper_lead_silence_seconds)
             play_file = padded_file
         subprocess.run(["paplay", play_file], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=20, check=True, env=play_env)
         return 0
     finally:
-        for path in (output_file, padded_file):
-            if path:
-                try:
-                    os.unlink(path)
-                except OSError:
-                    pass
+        for path in temp_files:
+            try:
+                os.unlink(path)
+            except OSError:
+                pass
 
 
 def play_message(message, args, dry_run=False):
@@ -311,7 +343,7 @@ def run_bridge(args):
 
 def build_parser():
     parser = argparse.ArgumentParser(description="SmartLab MQTT alert audio bridge")
-    parser.add_argument("--host", default=os.environ.get("MQTT_HOST", "192.168.10.55"))
+    parser.add_argument("--host", default=os.environ.get("MQTT_HOST", "192.168.50.55"))
     parser.add_argument("--port", type=int, default=int(os.environ.get("MQTT_PORT", "1883")))
     parser.add_argument("--topic", default=os.environ.get("MQTT_TOPIC", DEFAULT_TOPIC))
     parser.add_argument("--client-id", default=os.environ.get("MQTT_CLIENT_ID", ""))
@@ -327,8 +359,10 @@ def build_parser():
         type=float,
         default=float(os.environ.get("PIPER_LEAD_SILENCE_SECONDS", str(DEFAULT_PIPER_LEAD_SILENCE_SECONDS))),
     )
+    parser.add_argument("--tts-cache-dir", default=os.environ.get("TTS_CACHE_DIR", DEFAULT_TTS_CACHE_DIR))
+    parser.add_argument("--no-tts-cache", action="store_true", default=os.environ.get("NO_TTS_CACHE", "") == "1")
     parser.add_argument("--pulse-server", default=os.environ.get("PULSE_SERVER", DEFAULT_PULSE_SERVER))
-    parser.add_argument("--cooldown-seconds", type=float, default=float(os.environ.get("ALERT_COOLDOWN_SECONDS", "20")))
+    parser.add_argument("--cooldown-seconds", type=float, default=float(os.environ.get("ALERT_COOLDOWN_SECONDS", "0")))
     parser.add_argument("--once", action="store_true")
     parser.add_argument("--dry-run", action="store_true")
     return parser

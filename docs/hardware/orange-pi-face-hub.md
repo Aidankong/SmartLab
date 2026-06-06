@@ -1,17 +1,89 @@
 # Orange Pi Face Hub
 
-Orange Pi 5 Plus can host the SmartLab face node and Home Assistant together. In this layout:
+Orange Pi 5 Plus hosts the SmartLab Web Console and Home Assistant. The live
+door camera, microphone, speaker, and active face API now run on the RK1126B, so
+the Orange Pi console proxies face-management calls to the RK1126B.
 
-- Orange Pi WiFi/IP: `192.168.10.55`
-- Home Assistant: `http://192.168.10.55:8123`
-- Face API: `http://192.168.10.55:5000`
-- Face service: `smartlab-face.service`
-- Face files: `/opt/smartlab-face`
-- Face env: `/etc/smartlab/face.env`
+- Orange Pi WiFi/IP: `192.168.50.55`
+- Home Assistant: `http://192.168.50.55:8123`
+- Web Console: `http://192.168.50.55:8088`
+- Home Assistant: `http://192.168.50.55:8123`
+- Active Face API: `http://192.168.50.50:5000`
+- Active face service files on RK1126B: `/opt/smartlab-face`
+- Active face env on RK1126B: `/etc/smartlab/face.env`
+- Orange Pi Web Console env: `/etc/smartlab/web-console.env`
 
-## Camera
+## Current Face Routing
 
-The current Orange Pi camera path uses the RK3588 CSI pipeline through GStreamer:
+`/etc/smartlab/web-console.env` on the Orange Pi should include:
+
+```sh
+SMARTLAB_FACE_API=http://192.168.50.50:5000
+```
+
+In this mode the browser still talks only to the Orange Pi Web Console. The
+console then reads face health, people, events, thumbnails, full images,
+annotation actions, and announcement config from the RK1126B face API.
+
+Expected checks:
+
+```sh
+curl http://192.168.50.50:5000/api/health
+curl -o /tmp/rk1126b-face-snapshot.jpg http://192.168.50.50:5000/api/snapshot
+curl http://192.168.50.50:5000/api/camera/config
+curl http://192.168.50.55:8088/api/console/health
+curl http://192.168.50.55:8088/api/console/camera/config
+curl 'http://192.168.50.55:8088/api/console/faces/events?status=all&limit=5'
+```
+
+`/api/console/health` should show `face.api_base` as
+`http://192.168.50.50:5000`, `face.camera_device` as `/dev/video52`, and
+`face.recognizer_backend` as `opencv_sface`.
+
+The Web Console live-camera modal has rotation controls for `0`, `90`, `180`,
+and `270` degrees plus a recommended `90` degree action for the current
+repositioned camera. The console persists the chosen value to RK1126B
+`/etc/smartlab/face.env` as `CAMERA_ROTATE`, then applies it to the running
+face process immediately:
+
+```sh
+curl -X POST http://192.168.50.55:8088/api/console/camera/config \
+  -H 'Content-Type: application/json' \
+  -d '{"rotate":90}'
+```
+
+If `SMARTLAB_CONSOLE_ADMIN_TOKEN` is configured on the Orange Pi, include the
+same value as `X-SmartLab-Admin-Token` when changing rotation remotely.
+
+## Low-Latency Face ROI
+
+The RK1126B face node supports ROI-first detection to reduce full-frame scans on
+the portrait door camera. It tries a recent successful face region first, then
+an optional static doorway ROI, then falls back to the full frame so a bad ROI
+does not permanently hide faces.
+
+Recommended current doorway settings in `/etc/smartlab/face.env`:
+
+```sh
+FACE_ROI_ENABLED="1"
+FACE_ROI_BOX="0.14,0.43,0.67,0.90"
+FACE_ROI_HISTORY_FRAMES="6"
+FACE_ROI_EXPAND_SCALE="2.4"
+FACE_ROI_DETECTOR_WIDTH="360"
+FACE_ROI_DETECTOR_HEIGHT="480"
+```
+
+`FACE_ROI_BOX` is normalized as `x1,y1,x2,y2` against the rotated camera image.
+For the current `CAMERA_ROTATE="90"` portrait frame, the value above covers the
+doorway/person-standing area first, while retaining full-frame fallback for
+manual uploads or unexpected positions. The ROI detector input is intentionally
+smaller than the full-frame detector input, so the common doorway path runs less
+work while the full-frame fallback keeps coverage.
+
+## Orange Pi CSI Camera Notes
+
+The older Orange Pi CSI camera path used the RK3588 CSI pipeline through
+GStreamer:
 
 ```sh
 CAMERA_DEVICE="gst:v4l2src device=/dev/video-camera0 io-mode=4 ! video/x-raw,format=NV12,width=1280,height=720,framerate=5/1 ! videoconvert ! video/x-raw,format=BGR ! appsink drop=true sync=false max-buffers=1"
@@ -19,11 +91,15 @@ CAMERA_FPS="5"
 CAMERA_ROTATE="270"
 ```
 
-Check the camera with:
+If the CSI camera is re-enabled later, check it with:
 
 ```sh
 curl -o /tmp/smartlab-snapshot.jpg http://127.0.0.1:5000/api/snapshot
 ```
+
+During the 2026-06-04 debug pass, the Orange Pi CSI path reported inactive
+sensor/media-link errors, so it should not be treated as the active face camera
+until `/api/snapshot` works again.
 
 `/api/snapshot` and face event `thumb`/`image` responses include a visual timestamp overlay. The stored crop/thumb files and embeddings remain clean so manual labeling does not train on timestamp text.
 
@@ -69,7 +145,7 @@ The SmartLab Web Console is the primary daily UI for Orange Pi health checks, fa
 Default LAN URL:
 
 ```text
-http://192.168.10.55:8088/
+http://192.168.50.55:8088/
 ```
 
 Default local upstreams on the Orange Pi:
@@ -133,7 +209,7 @@ Create or update a normal user desktop shortcut without admin rights:
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File tools\create_smartlab_web_shortcut.ps1
-powershell -ExecutionPolicy Bypass -File tools\create_smartlab_web_shortcut.ps1 -Name "SmartLab 控制台" -Url "http://192.168.10.55:8088/"
+powershell -ExecutionPolicy Bypass -File tools\create_smartlab_web_shortcut.ps1 -Name "SmartLab 控制台" -Url "http://192.168.50.55:8088/"
 ```
 
 ### Announcements And Overrides

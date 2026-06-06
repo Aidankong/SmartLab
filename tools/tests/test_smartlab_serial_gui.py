@@ -19,11 +19,11 @@ class SerialGuiTests(unittest.TestCase):
 
     def test_build_wifi_set_parts_omits_empty_optional_fields(self):
         parts = self.mod.build_wifi_set_parts(
-            ssid="RoboticLab",
+            ssid="ASUS_2.4",
             password="hidden",
-            ip="192.168.10.50/24",
+            ip="192.168.50.50/24",
             gateway="",
-            dns="192.168.10.1",
+            dns="192.168.50.1",
         )
 
         self.assertEqual(
@@ -32,18 +32,18 @@ class SerialGuiTests(unittest.TestCase):
                 "wifi",
                 "set",
                 "--ssid",
-                "RoboticLab",
+                "ASUS_2.4",
                 "--password",
                 "hidden",
                 "--ip",
-                "192.168.10.50/24",
+                "192.168.50.50/24",
                 "--dns",
-                "192.168.10.1",
+                "192.168.50.1",
             ],
         )
 
     def test_default_face_api_points_to_orange_pi_hub(self):
-        self.assertEqual(self.mod.DEFAULT_FACE_API_URL, "http://192.168.10.55:5000")
+        self.assertEqual(self.mod.DEFAULT_FACE_API_URL, "http://192.168.50.50:5000")
 
     def test_build_audio_set_parts_includes_capture_zero(self):
         parts = self.mod.build_audio_set_parts("130%", "", 0)
@@ -59,7 +59,7 @@ class SerialGuiTests(unittest.TestCase):
             brightness_min="25",
             brightness_max="230",
             poll=True,
-            ha_webhook="http://192.168.10.55:8123/api/webhook/face_detected",
+            ha_webhook="http://192.168.50.55:8123/api/webhook/face_detected",
             poll_interval="2.5",
         )
 
@@ -85,7 +85,7 @@ class SerialGuiTests(unittest.TestCase):
                 "--poll-interval",
                 "2.5",
                 "--ha-webhook",
-                "http://192.168.10.55:8123/api/webhook/face_detected",
+                "http://192.168.50.55:8123/api/webhook/face_detected",
             ],
         )
 
@@ -155,7 +155,7 @@ class SerialGuiTests(unittest.TestCase):
     def test_summarize_status_includes_core_modules(self):
         summary = self.mod.summarize_status(
             {
-                "wifi": {"ssid": "RoboticLab", "ip": "192.168.10.50/24", "gateway": "192.168.10.1"},
+                "wifi": {"ssid": "ASUS_2.4", "ip": "192.168.50.50/24", "gateway": "192.168.50.1"},
                 "services": {
                     "face": {"running": True},
                     "audio": {"audio_init": True},
@@ -165,13 +165,13 @@ class SerialGuiTests(unittest.TestCase):
             }
         )
 
-        self.assertIn("RoboticLab", summary)
-        self.assertIn("192.168.10.50/24", summary)
+        self.assertIn("ASUS_2.4", summary)
+        self.assertIn("192.168.50.50/24", summary)
         self.assertIn("face: running", summary)
         self.assertIn("voice: stopped", summary)
 
     def test_redact_command_parts_masks_password_argument(self):
-        text = self.mod.redact_command_parts(["wifi", "set", "--ssid", "RoboticLab", "--password", "hidden"])
+        text = self.mod.redact_command_parts(["wifi", "set", "--ssid", "ASUS_2.4", "--password", "hidden"])
 
         self.assertIn("--password ***", text)
         self.assertNotIn("hidden", text)
