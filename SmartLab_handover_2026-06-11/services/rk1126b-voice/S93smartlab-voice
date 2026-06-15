@@ -1,0 +1,89 @@
+#!/bin/sh
+# SmartLab voice/MQTT audio bridge service for Buildroot-style init systems.
+
+VOICE_DIR="${SMARTLAB_VOICE_DIR:-/opt/smartlab-voice}"
+START_SCRIPT="${VOICE_DIR}/start.sh"
+ENV_FILE="${SMARTLAB_VOICE_ENV:-/etc/smartlab/voice.env}"
+PID_FILE="${SMARTLAB_VOICE_PID:-/tmp/smartlab-voice.pid}"
+LOG_FILE="${SMARTLAB_VOICE_LOG:-/tmp/smartlab-voice.log}"
+
+load_env() {
+  if [ -f "$ENV_FILE" ]; then
+    set -a
+    # shellcheck disable=SC1090
+    . "$ENV_FILE"
+    set +a
+  fi
+  export VOICE_ENV="$ENV_FILE"
+}
+
+is_running() {
+  [ -f "$PID_FILE" ] || return 1
+  pid="$(cat "$PID_FILE" 2>/dev/null || true)"
+  [ -n "$pid" ] || return 1
+  [ -d "/proc/$pid" ] || return 1
+  tr '\0' ' ' < "/proc/$pid/cmdline" 2>/dev/null | grep -Eq 'start.sh|smartlab_mqtt_audio_bridge.py|smartlab_voice_command_client.py'
+}
+
+start_voice() {
+  if is_running; then
+    echo "smartlab-voice already running: $(cat "$PID_FILE")"
+    return 0
+  fi
+  if [ ! -x "$START_SCRIPT" ]; then
+    echo "missing executable $START_SCRIPT" >&2
+    return 1
+  fi
+  load_env
+  mkdir -p "$(dirname "$PID_FILE")" "$(dirname "$LOG_FILE")"
+  cd "$VOICE_DIR" || return 1
+  nohup "$START_SCRIPT" >> "$LOG_FILE" 2>&1 &
+  echo "$!" > "$PID_FILE"
+  echo "started smartlab-voice: $(cat "$PID_FILE")"
+}
+
+stop_voice() {
+  if ! is_running; then
+    rm -f "$PID_FILE"
+    echo "smartlab-voice is not running"
+    return 0
+  fi
+  pid="$(cat "$PID_FILE")"
+  kill "$pid" 2>/dev/null || true
+  for _ in 1 2 3 4 5; do
+    [ -d "/proc/$pid" ] || break
+    sleep 1
+  done
+  if [ -d "/proc/$pid" ]; then
+    kill -9 "$pid" 2>/dev/null || true
+  fi
+  rm -f "$PID_FILE"
+  echo "stopped smartlab-voice"
+}
+
+case "${1:-start}" in
+  start)
+    start_voice
+    ;;
+  stop)
+    stop_voice
+    ;;
+  restart)
+    stop_voice
+    start_voice
+    ;;
+  status)
+    if is_running; then
+      echo "smartlab-voice running: $(cat "$PID_FILE")"
+      exit 0
+    fi
+    echo "smartlab-voice stopped"
+    exit 3
+    ;;
+  *)
+    echo "Usage: $0 {start|stop|restart|status}"
+    exit 2
+    ;;
+esac
+
+exit 0

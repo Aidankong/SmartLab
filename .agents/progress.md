@@ -709,6 +709,57 @@ No blocked threads recorded yet.
 
 ## Completed Threads
 
+### SmartLab Handover Rename
+
+Status: done
+Owner/thread: current Codex handover rename thread
+Branch: codex/serial-maintenance-console
+Goal: Rename the handover package folder and HTML entry file so both include
+  the SmartLab project name.
+Touched files:
+- .agents/progress.md
+- SmartLab_handover_2026-06-11/**
+Last update: 2026-06-12 15:30 Asia/Shanghai
+Next step: Review `SmartLab_handover_2026-06-11/SmartLab_HANDOVER_OVERVIEW.html`,
+  then zip the `SmartLab_handover_2026-06-11` folder if it looks good.
+Blockers: none
+Notes: Renamed the package folder from `handover_2026-06-11` to
+  `SmartLab_handover_2026-06-11` and the HTML entry file to
+  `SmartLab_HANDOVER_OVERVIEW.html`. Updated README, validation summary,
+  manifest, and progress-board references. Verification: old package path is
+  absent; new package and HTML file exist; HTML parser found 15 local links and
+  no missing local links; manifest has 92 rows matching all package files
+  excluding itself.
+
+### SmartLab Formal Handover Package
+
+Status: done
+Owner/thread: current Codex handover-packaging thread
+Branch: codex/serial-maintenance-console
+Goal: Build a clean zip-ready `SmartLab_handover_2026-06-11` folder with readable HTML and Markdown handover docs, excluding private/sensitive scan reporting from the handover materials.
+Touched files:
+- .agents/progress.md
+- SmartLab_handover_2026-06-11/**
+- handoff/**
+Last update: 2026-06-11 17:25 Asia/Shanghai
+Next step: Review `SmartLab_handover_2026-06-11/SmartLab_HANDOVER_OVERVIEW.html`, then zip the `SmartLab_handover_2026-06-11` folder if it looks good.
+Blockers: none
+Notes: Created `SmartLab_handover_2026-06-11/` in the same style as `IMUGlove/handover_2026-06-11`, with `README_HANDOVER.md`, `SmartLab_HANDOVER_OVERVIEW.html`, `FILE_MANIFEST.csv`, curated docs, service/config/source snapshots, host tools, references, and validation summary. Removed the earlier temporary `handoff/` directory so the official package has no internal review report. Verification: folder exists with 93 files; manifest has 92 rows and matches all package files excluding itself; HTML parser found title `SmartLab 项目交接文档`, 15 local links, no missing local links, and no unmatched tags; package file list contains no runtime cache/build/database/private-data paths; final scan found no copied non-WiFi ESPHome runtime secret values, default Orange Pi password text, private-key blocks, PAT/JWT/AWS/OpenAI-style token patterns, or old `handoff/` directory.
+
+### SmartLab Handoff Sensitive Info Review
+
+Status: done
+Owner/thread: current Codex handoff-prep thread
+Branch: codex/serial-maintenance-console
+Goal: Check the repository for handoff-sensitive information excluding WiFi passwords, then assemble a handoff folder with the files and notes the next maintainer needs.
+Touched files:
+- .agents/progress.md
+- handoff/2026-06-11-smartlab-handoff/**
+Last update: 2026-06-11 16:55 Asia/Shanghai
+Next step: Hand off runtime credentials and private face data through a controlled channel, then rotate default/shared passwords.
+Blockers: none
+Notes: Superseded by `SmartLab_handover_2026-06-11/`; the temporary `handoff/` directory was removed so the official package is the only handover folder to zip. Internal review work was used only to guide package curation and is not part of the formal handover documents.
+
 ### SmartLab Console HA Status and Link
 
 Status: done

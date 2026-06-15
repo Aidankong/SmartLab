@@ -1,0 +1,62 @@
+services:
+  homeassistant:
+    container_name: homeassistant
+    image: "ghcr.io/home-assistant/home-assistant:stable"
+    volumes:
+      - ./homeassistant:/config
+      - /etc/localtime:/etc/localtime:ro
+      - /run/dbus:/run/dbus:ro
+    restart: unless-stopped
+    privileged: true
+    network_mode: host
+    # Zigbee USB 协调器到货后取消注释：
+    # devices:
+    #   - /dev/serial/by-id/usb-ITead_Sonoff_Zigbee_3.0_USB_Dongle_Plus:/dev/zigbee_coordinator
+
+  mqtt:
+    container_name: mqtt
+    image: eclipse-mosquitto:2
+    volumes:
+      - ./mosquitto/config:/mosquitto/config
+      - ./mosquitto/data:/mosquitto/data
+      - ./mosquitto/log:/mosquitto/log
+    ports:
+      - "1883:1883"
+    restart: unless-stopped
+    environment:
+      - TZ=Asia/Shanghai
+
+  wyoming-whisper:
+    container_name: wyoming-whisper
+    image: rhasspy/wyoming-whisper
+    ports:
+      - "10300:10300"
+    restart: unless-stopped
+    volumes:
+      - ./whisper-data:/data
+    command: --model base --language zh --beam-size 5
+
+  wyoming-openwakeword:
+    container_name: wyoming-openwakeword
+    image: rhasspy/wyoming-openwakeword
+    ports:
+      - "10400:10400"
+    restart: unless-stopped
+
+  wyoming-piper:
+    container_name: wyoming-piper
+    image: rhasspy/wyoming-piper
+    ports:
+      - "10200:10200"
+    restart: unless-stopped
+    volumes:
+      - ./piper-data:/data
+    # 可选中文音色（更换 --voice 参数即可）：
+    #   zh_CN-huayan-medium  (华研，女声，默认)
+    #   zh_CN-huayan-x_low   (华研，女声，低质量更快)
+    # 在线试听所有音色：https://huggingface.co/rhasspy/piper-voices
+    # 下载更多音色到 piper-data/ 后指定文件名即可
+    command: --voice zh_CN-huayan-medium
+
+  # 人脸识别和摄像头由 RK1126B 板子独立运行（非 Docker）
+  # 见 rk1126b/ 目录下的配置
