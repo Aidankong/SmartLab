@@ -7,10 +7,12 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 FACE_SRC="${SCRIPT_DIR}/face-recognition"
 VOICE_SRC="${SCRIPT_DIR}/wyoming-satellite"
+MAINT_SRC="${SCRIPT_DIR}/maintenance"
 
 VENV_DIR="${SMARTLAB_VENV:-/opt/smartlab}"
 FACE_DIR="${SMARTLAB_FACE_DIR:-/opt/smartlab-face}"
 VOICE_DIR="${SMARTLAB_VOICE_DIR:-/opt/smartlab-voice}"
+SMARTLAB_ETC="${SMARTLAB_ETC:-/etc/smartlab}"
 SYSTEMD_DIR="${SYSTEMD_DIR:-/etc/systemd/system}"
 
 if [ "$(id -u)" -ne 0 ]; then
@@ -28,6 +30,7 @@ require_dir() {
 
 require_dir "${FACE_SRC}"
 require_dir "${VOICE_SRC}"
+require_dir "${MAINT_SRC}"
 
 echo "=== 1. 安装系统依赖 ==="
 if command -v apt-get >/dev/null 2>&1; then
@@ -52,6 +55,59 @@ chmod +x "${VOICE_DIR}/start.sh"
 if [ -f "${VOICE_DIR}/audio-init.sh" ]; then
     chmod +x "${VOICE_DIR}/audio-init.sh"
 fi
+if [ -f "${VOICE_DIR}/S93smartlab-voice" ]; then
+    chmod +x "${VOICE_DIR}/S93smartlab-voice"
+fi
+
+echo "=== 2b. 安装串口维护命令 ==="
+mkdir -p /usr/local/bin "${SMARTLAB_ETC}"
+cp "${MAINT_SRC}/smartlabctl.py" /usr/local/bin/smartlabctl
+chmod 755 /usr/local/bin/smartlabctl
+ln -sf /usr/local/bin/smartlabctl /usr/bin/smartlabctl
+if [ ! -f "${SMARTLAB_ETC}/audio.env" ]; then
+    cat > "${SMARTLAB_ETC}/audio.env" <<'EOF'
+# SmartLab audio defaults. Values are read by /opt/smartlab-voice/audio-init.sh.
+BT_MAC="5A:50:05:95:B5:A5"
+SINK_VOLUME="130%"
+MIC_VOLUME="110%"
+C930E_CAPTURE="54"
+EOF
+    chmod 600 "${SMARTLAB_ETC}/audio.env"
+fi
+if [ ! -f "${SMARTLAB_ETC}/face.env" ]; then
+    cat > "${SMARTLAB_ETC}/face.env" <<'EOF'
+# SmartLab face node defaults. systemd reads this file when available.
+CAMERA_DEVICE="/dev/video52"
+FACE_PORT="5000"
+FACE_POLL="0"
+SIMILARITY_THRESHOLD="0.45"
+FACE_ROI_ENABLED="1"
+FACE_ROI_HISTORY_FRAMES="6"
+FACE_ROI_EXPAND_SCALE="2.4"
+FACE_ROI_DETECTOR_WIDTH="360"
+FACE_ROI_DETECTOR_HEIGHT="480"
+# Optional normalized x1,y1,x2,y2 ROI for a doorway or entry zone.
+# FACE_ROI_BOX="0.14,0.43,0.67,0.90"
+EOF
+    chmod 600 "${SMARTLAB_ETC}/face.env"
+fi
+if [ ! -f "${SMARTLAB_ETC}/voice.env" ]; then
+    cat > "${SMARTLAB_ETC}/voice.env" <<'EOF'
+# SmartLab voice defaults. start.sh reads this file when available.
+VOICE_MODE="mqtt_alert"
+MQTT_HOST="192.168.50.55"
+MQTT_PORT="1883"
+MQTT_TOPIC="smartlab/alerts/tts"
+TTS_ENGINE="piper"
+PIPER_BIN="/opt/piper/runtime/piper"
+PIPER_MODEL="/opt/piper/voices/zh_CN-huayan-medium.onnx"
+PIPER_ESPEAK_DATA="/opt/piper/runtime/espeak-ng-data"
+PIPER_LEAD_SILENCE_SECONDS="0.2"
+TTS_CACHE_DIR="/tmp/smartlab-tts-cache"
+ALERT_COOLDOWN_SECONDS="0"
+EOF
+    chmod 600 "${SMARTLAB_ETC}/voice.env"
+fi
 
 echo "=== 3. 创建 Python 虚拟环境 ==="
 python3 -m venv "${VENV_DIR}"
@@ -73,6 +129,14 @@ else
     if [ -d /etc/init.d ] && [ -f "${VOICE_DIR}/S42smartlab-audio" ]; then
         cp "${VOICE_DIR}/S42smartlab-audio" /etc/init.d/S42smartlab-audio
         chmod 755 /etc/init.d/S42smartlab-audio
+    fi
+    if [ -d /etc/init.d ] && [ -f "${FACE_DIR}/S92smartlab-face" ]; then
+        cp "${FACE_DIR}/S92smartlab-face" /etc/init.d/S92smartlab-face
+        chmod 755 /etc/init.d/S92smartlab-face
+    fi
+    if [ -d /etc/init.d ] && [ -f "${VOICE_DIR}/S93smartlab-voice" ]; then
+        cp "${VOICE_DIR}/S93smartlab-voice" /etc/init.d/S93smartlab-voice
+        chmod 755 /etc/init.d/S93smartlab-voice
     fi
 fi
 

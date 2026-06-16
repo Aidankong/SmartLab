@@ -1,0 +1,20 @@
+#!/bin/sh
+
+case "$1" in
+  start)
+    printf "Starting SmartLab audio: "
+    /opt/smartlab-voice/audio-init.sh >/tmp/smartlab-audio-init.log 2>&1 || true
+    echo "OK"
+    ;;
+  stop)
+    echo "Stopping SmartLab audio: OK"
+    ;;
+  restart|reload)
+    "$0" stop
+    "$0" start
+    ;;
+  *)
+    echo "Usage: $0 {start|stop|restart}"
+    exit 1
+    ;;
+esac

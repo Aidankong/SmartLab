@@ -1,0 +1,19 @@
+[Unit]
+Description=SmartLab LLM Agent HTTP API
+Wants=network-online.target ollama.service
+After=network-online.target ollama.service
+
+[Service]
+Type=simple
+User=luxrobot
+Group=luxrobot
+WorkingDirectory=/opt/smartlab-llm-agent
+Environment=PYTHONUNBUFFERED=1
+Environment=PYTHONDONTWRITEBYTECODE=1
+EnvironmentFile=-/etc/smartlab/llm-agent.env
+ExecStart=/usr/bin/python3 -m services.llm_agent --serve --host 0.0.0.0 --port 8765
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

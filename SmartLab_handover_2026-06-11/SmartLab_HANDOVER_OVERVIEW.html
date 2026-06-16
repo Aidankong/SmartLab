@@ -1,0 +1,562 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>SmartLab 项目交接文档</title>
+  <style>
+    :root {
+      color-scheme: light;
+      --ink: #17202a;
+      --muted: #5f6b7a;
+      --line: #d7dde6;
+      --soft: #f4f7fa;
+      --panel: #ffffff;
+      --accent: #0f766e;
+      --accent-2: #b45309;
+      --ok: #2563eb;
+      --warn: #a16207;
+      --code: #111827;
+    }
+
+    * { box-sizing: border-box; }
+
+    html { scroll-behavior: smooth; }
+
+    body {
+      margin: 0;
+      background: #eef2f6;
+      color: var(--ink);
+      font-family: "Microsoft YaHei", "Segoe UI", Arial, sans-serif;
+      line-height: 1.62;
+    }
+
+    a {
+      color: var(--accent);
+      text-decoration: none;
+    }
+
+    a:hover { text-decoration: underline; }
+
+    .page {
+      max-width: 1180px;
+      margin: 0 auto;
+      padding: 32px 24px 52px;
+    }
+
+    header {
+      background: var(--panel);
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      padding: 28px;
+      margin-bottom: 18px;
+    }
+
+    .eyebrow {
+      color: var(--accent);
+      font-size: 13px;
+      font-weight: 700;
+      margin: 0 0 8px;
+    }
+
+    h1 {
+      margin: 0;
+      font-size: 34px;
+      line-height: 1.2;
+      letter-spacing: 0;
+    }
+
+    .subtitle {
+      margin: 14px 0 0;
+      color: var(--muted);
+      max-width: 890px;
+      font-size: 16px;
+    }
+
+    .meta {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 10px;
+      margin-top: 22px;
+    }
+
+    .meta div {
+      background: var(--soft);
+      border: 1px solid var(--line);
+      border-radius: 6px;
+      padding: 10px 12px;
+      min-height: 76px;
+    }
+
+    .meta strong {
+      display: block;
+      font-size: 12px;
+      color: var(--muted);
+      margin-bottom: 4px;
+      font-weight: 700;
+    }
+
+    .meta span {
+      font-size: 15px;
+      font-weight: 700;
+    }
+
+    nav {
+      background: var(--panel);
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      padding: 14px 16px;
+      margin-bottom: 18px;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+    }
+
+    nav a {
+      display: inline-block;
+      border: 1px solid var(--line);
+      border-radius: 6px;
+      padding: 6px 10px;
+      color: var(--ink);
+      background: #fff;
+      font-size: 14px;
+    }
+
+    section {
+      background: var(--panel);
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      padding: 24px;
+      margin-bottom: 18px;
+    }
+
+    h2 {
+      margin: 0 0 14px;
+      font-size: 24px;
+      line-height: 1.28;
+      letter-spacing: 0;
+    }
+
+    h3 {
+      margin: 22px 0 10px;
+      font-size: 17px;
+      letter-spacing: 0;
+    }
+
+    p { margin: 0 0 12px; }
+
+    ul, ol { margin: 8px 0 0 20px; padding: 0; }
+
+    li { margin: 5px 0; }
+
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 12px;
+    }
+
+    .cards {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 12px;
+    }
+
+    .card {
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      padding: 14px;
+      background: #fff;
+    }
+
+    .card h3 {
+      margin-top: 0;
+      margin-bottom: 8px;
+    }
+
+    .tag {
+      display: inline-block;
+      border-radius: 999px;
+      padding: 2px 8px;
+      font-size: 12px;
+      font-weight: 700;
+      color: #fff;
+      background: var(--accent);
+      margin-right: 6px;
+    }
+
+    .tag.blue { background: var(--ok); }
+    .tag.amber { background: var(--accent-2); }
+    .tag.gray { background: #64748b; }
+
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      margin-top: 12px;
+      font-size: 14px;
+    }
+
+    th, td {
+      border: 1px solid var(--line);
+      padding: 9px 10px;
+      vertical-align: top;
+      text-align: left;
+    }
+
+    th {
+      background: var(--soft);
+      color: #334155;
+      font-weight: 700;
+    }
+
+    code {
+      color: var(--code);
+      background: #eef2f7;
+      border: 1px solid #dce3ec;
+      border-radius: 4px;
+      padding: 1px 5px;
+      font-family: Consolas, "Cascadia Mono", monospace;
+      font-size: 0.92em;
+    }
+
+    pre {
+      margin: 12px 0 0;
+      padding: 14px;
+      overflow: auto;
+      background: #101827;
+      color: #edf2f7;
+      border-radius: 8px;
+      font-family: Consolas, "Cascadia Mono", monospace;
+      font-size: 13px;
+      line-height: 1.55;
+    }
+
+    pre code {
+      color: inherit;
+      background: transparent;
+      border: 0;
+      padding: 0;
+    }
+
+    .topology {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 10px;
+      margin-top: 14px;
+    }
+
+    .node {
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      padding: 14px;
+      background: #fbfdff;
+      min-height: 150px;
+    }
+
+    .node strong {
+      display: block;
+      font-size: 15px;
+      margin-bottom: 6px;
+    }
+
+    .node small {
+      display: block;
+      color: var(--muted);
+      margin-bottom: 8px;
+    }
+
+    .path-list {
+      columns: 2;
+      column-gap: 28px;
+      margin-top: 10px;
+    }
+
+    .path-list li {
+      break-inside: avoid;
+      margin-bottom: 8px;
+    }
+
+    .note {
+      border-left: 4px solid var(--accent);
+      background: #f0fdfa;
+      padding: 12px 14px;
+      border-radius: 6px;
+      color: #134e4a;
+      margin-top: 12px;
+    }
+
+    .warning {
+      border-left-color: var(--warn);
+      background: #fffbeb;
+      color: #713f12;
+    }
+
+    footer {
+      color: var(--muted);
+      text-align: center;
+      font-size: 13px;
+      padding: 16px 0 0;
+    }
+
+    @media (max-width: 900px) {
+      .meta, .cards, .topology, .grid {
+        grid-template-columns: 1fr;
+      }
+
+      .path-list {
+        columns: 1;
+      }
+
+      .page {
+        padding: 18px 12px 36px;
+      }
+
+      header, section {
+        padding: 18px;
+      }
+
+      h1 {
+        font-size: 28px;
+      }
+    }
+  </style>
+</head>
+<body>
+  <main class="page">
+    <header>
+      <p class="eyebrow">SmartLab Project Handover · 2026-06-11</p>
+      <h1>SmartLab 项目交接文档</h1>
+      <p class="subtitle">
+        这份交接包面向下一位维护者：先看系统入口和当前状态，再按模块查源码、部署脚本和运维文档。
+        目录可以直接压缩；现场账号、运行时环境值和私有数据由管理员单独交接。
+      </p>
+      <div class="meta">
+        <div><strong>日常入口</strong><span>Web Console</span><br><code>192.168.50.55:8088</code></div>
+        <div><strong>中枢</strong><span>Home Assistant</span><br><code>192.168.50.55:8123</code></div>
+        <div><strong>边缘节点</strong><span>RK1126B</span><br><code>192.168.50.50</code></div>
+        <div><strong>本地大脑</strong><span>Friday Agent</span><br><code>192.168.50.66:8765</code></div>
+      </div>
+    </header>
+
+    <nav aria-label="目录">
+      <a href="#status">项目状态</a>
+      <a href="#topology">系统拓扑</a>
+      <a href="#modules">模块入口</a>
+      <a href="#files">目录说明</a>
+      <a href="#checks">快速巡检</a>
+      <a href="#next">接手优先级</a>
+    </nav>
+
+    <section id="status">
+      <h2>项目状态</h2>
+      <div class="cards">
+        <article class="card">
+          <h3><span class="tag">运行中</span>Web Console</h3>
+          <p>Orange Pi 上的 Web Console 是日常主界面，负责健康检查、相机配置、人脸事件、播报文案和维护动作。</p>
+          <p>入口：<code>http://192.168.50.55:8088/</code></p>
+        </article>
+        <article class="card">
+          <h3><span class="tag blue">运行中</span>灯控链路</h3>
+          <p>ESP32-C3 通过 ESPHome 接入 HA，实体为 <code>switch.lab_light</code>，Friday Agent 可通过 HA 控灯。</p>
+          <p>节点：<code>192.168.50.60:6053</code></p>
+        </article>
+        <article class="card">
+          <h3><span class="tag amber">需现场确认</span>人脸与播报</h3>
+          <p>RK1126B 负责人脸识别、语音采集和本地 TTS 播报。实际人脸库和运行时配置在板端，不随包复制。</p>
+          <p>Face API：<code>http://192.168.50.50:5000</code></p>
+        </article>
+      </div>
+
+      <div class="note">
+        当前交接包保留代码、配置模板、服务文件和操作文档。设备登录信息、HA 用户权限、运行时 token、人脸库和数据库由现场管理员单独交接。
+      </div>
+    </section>
+
+    <section id="topology">
+      <h2>系统拓扑</h2>
+      <div class="topology">
+        <div class="node">
+          <strong>Orange Pi 5 Plus</strong>
+          <small>192.168.50.55</small>
+          <p>Home Assistant、Mosquitto、SmartLab Web Console。</p>
+          <p><code>services/homeassistant/</code><br><code>services/orange-pi-web-console/</code></p>
+        </div>
+        <div class="node">
+          <strong>RK1126B</strong>
+          <small>192.168.50.50</small>
+          <p>门口摄像头、人脸识别、麦克风采集、本地播报桥。</p>
+          <p><code>services/rk1126b-face/</code><br><code>services/rk1126b-voice/</code></p>
+        </div>
+        <div class="node">
+          <strong>Qwen/Friday Agent</strong>
+          <small>192.168.50.66</small>
+          <p>Ollama、Qwen2.5、Friday 工具路由、天气查询、灯控和欢迎语。</p>
+          <p><code>services/llm_agent/</code></p>
+        </div>
+        <div class="node">
+          <strong>ESP32-C3 Light Node</strong>
+          <small>192.168.50.60</small>
+          <p>ESPHome 灯控节点，暴露 HA 实体 <code>switch.lab_light</code>。</p>
+          <p><code>services/esphome/</code></p>
+        </div>
+      </div>
+
+      <h3>主要数据流</h3>
+      <table>
+        <thead>
+          <tr><th>链路</th><th>路径</th><th>关键文档</th></tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td>语音控灯</td>
+            <td>RK1126B mic → Friday Agent → Home Assistant → ESPHome light</td>
+            <td><a href="services/llm_agent/README.md">services/llm_agent/README.md</a></td>
+          </tr>
+          <tr>
+            <td>人脸欢迎</td>
+            <td>RK1126B Face API → Friday welcome API → MQTT TTS → RK1126B speaker</td>
+            <td><a href="docs/hardware/orange-pi-face-hub.md">docs/hardware/orange-pi-face-hub.md</a></td>
+          </tr>
+          <tr>
+            <td>灯光自动化</td>
+            <td>Home Assistant automations → <code>switch.lab_light</code></td>
+            <td><a href="services/homeassistant/automations.yaml">services/homeassistant/automations.yaml</a></td>
+          </tr>
+          <tr>
+            <td>串口救援</td>
+            <td>Windows PC → USB-TTL → RK1126B <code>smartlabctl</code></td>
+            <td><a href="docs/hardware/rk1126b-serial-maintenance.md">docs/hardware/rk1126b-serial-maintenance.md</a></td>
+          </tr>
+        </tbody>
+      </table>
+    </section>
+
+    <section id="modules">
+      <h2>模块入口</h2>
+      <table>
+        <thead>
+          <tr><th>模块</th><th>当前入口</th><th>随包位置</th><th>接手动作</th></tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td>Web Console</td>
+            <td><code>http://192.168.50.55:8088/</code></td>
+            <td><a href="services/orange-pi-web-console/">services/orange-pi-web-console/</a></td>
+            <td>检查健康页、Face API 上游、HA 访问状态。</td>
+          </tr>
+          <tr>
+            <td>Home Assistant</td>
+            <td><code>http://192.168.50.55:8123</code></td>
+            <td><a href="services/homeassistant/">services/homeassistant/</a></td>
+            <td>确认 <code>switch.lab_light</code>、两条定时自动化和 Webhook 控灯。</td>
+          </tr>
+          <tr>
+            <td>Friday Agent</td>
+            <td><code>http://192.168.50.66:8765</code></td>
+            <td><a href="services/llm_agent/">services/llm_agent/</a></td>
+            <td>确认 Ollama、ASR 模型、HA URL、MQTT host 和天气位置。</td>
+          </tr>
+          <tr>
+            <td>RK1126B Face</td>
+            <td><code>http://192.168.50.50:5000</code></td>
+            <td><a href="services/rk1126b-face/">services/rk1126b-face/</a></td>
+            <td>确认相机、ROI、事件列表、人员库和欢迎语配置。</td>
+          </tr>
+          <tr>
+            <td>RK1126B Voice</td>
+            <td>init script on board</td>
+            <td><a href="services/rk1126b-voice/">services/rk1126b-voice/</a></td>
+            <td>确认音频初始化、wake loop、MQTT TTS 播放桥。</td>
+          </tr>
+          <tr>
+            <td>ESPHome Lab Light</td>
+            <td><code>192.168.50.60:6053</code></td>
+            <td><a href="services/esphome/">services/esphome/</a></td>
+            <td>用 helper 检查 API identity，必要时从串口 COM 口刷写。</td>
+          </tr>
+        </tbody>
+      </table>
+    </section>
+
+    <section id="files">
+      <h2>目录说明</h2>
+      <div class="grid">
+        <div>
+          <h3>随包文件</h3>
+          <ul class="path-list">
+            <li><code>docs/architecture/</code>：总体架构、拓扑、ROS2/MQTT/LLM 规划。</li>
+            <li><code>docs/hardware/</code>：Orange Pi、RK1126B、ESPHome、串口救援。</li>
+            <li><code>services/homeassistant/</code>：HA 配置和自动化。</li>
+            <li><code>services/esphome/</code>：灯控节点 YAML 与 secrets 示例。</li>
+            <li><code>services/llm_agent/</code>：Friday Agent 源码和测试。</li>
+            <li><code>services/orange-pi-web-console/</code>：Web Console 源码和前端。</li>
+            <li><code>services/rk1126b-face/</code>：人脸服务源码、模型 fallback、init/service。</li>
+            <li><code>services/rk1126b-voice/</code>：语音采集和播报桥。</li>
+            <li><code>host_tools/</code>：PC 端部署、串口、脸库维护工具。</li>
+            <li><code>FILE_MANIFEST.csv</code>：完整文件清单。</li>
+          </ul>
+        </div>
+        <div>
+          <h3>未随包复制</h3>
+          <ul>
+            <li>Home Assistant `.storage`、数据库、日志、备份。</li>
+            <li>`/etc/smartlab/*.env` 现场运行时环境文件。</li>
+            <li>ESPHome 本地 secrets、编译缓存和固件生成目录。</li>
+            <li>人脸照片、embedding、事件导出、浏览器检查截图和临时音频。</li>
+            <li>Wake-word、ASR、Piper 模型缓存和第三方下载包。</li>
+          </ul>
+          <div class="note warning">
+            不随包复制的资料不代表不重要。接手生产环境前，需要由系统所有者把运行账号、设备权限和现场数据按公司流程交接。
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="checks">
+      <h2>快速巡检</h2>
+      <h3>Windows PowerShell</h3>
+      <pre><code>curl.exe http://192.168.50.55:8088/api/console/health
+curl.exe http://192.168.50.50:5000/api/health
+curl.exe http://192.168.50.66:8765/api/health
+curl.exe http://192.168.50.66:11434/api/tags
+python host_tools\tools\deploy_lab_light_esphome.py inspect-api --host 192.168.50.60 --port 6053</code></pre>
+
+      <h3>Orange Pi</h3>
+      <pre><code>sudo systemctl status smartlab-web-console --no-pager
+sudo docker ps
+curl http://127.0.0.1:8088/api/console/health</code></pre>
+
+      <h3>RK1126B</h3>
+      <pre><code>/etc/init.d/S92smartlab-face status
+/etc/init.d/S93smartlab-voice status
+tail -80 /tmp/smartlab-face.log
+tail -80 /tmp/smartlab-voice.log</code></pre>
+    </section>
+
+    <section id="next">
+      <h2>接手优先级</h2>
+      <ol>
+        <li>打开 Web Console 和 Home Assistant，确认浏览器入口可用。</li>
+        <li>确认 Orange Pi Web Console 的 Face API 上游仍指向 RK1126B。</li>
+        <li>检查 Friday Agent `/api/health`、Ollama `/api/tags`、HA 灯状态查询。</li>
+        <li>检查 ESPHome 灯控节点 API identity 和 HA 实体 `switch.lab_light`。</li>
+        <li>检查 RK1126B Face API、相机快照、最近人脸事件和播报桥日志。</li>
+        <li>准备串口救援工具，确认 USB-TTL、COM 口、波特率和 `smartlabctl` 流程。</li>
+        <li>完成现场账号、运行权限和私有数据交接后，轮换共享密码和管理 token。</li>
+      </ol>
+
+      <h3>关键阅读顺序</h3>
+      <ol>
+        <li><a href="README_HANDOVER.md">README_HANDOVER.md</a></li>
+        <li><a href="docs/hardware/orange-pi-face-hub.md">docs/hardware/orange-pi-face-hub.md</a></li>
+        <li><a href="services/llm_agent/README.md">services/llm_agent/README.md</a></li>
+        <li><a href="docs/hardware/esphome-lab-light-switch.md">docs/hardware/esphome-lab-light-switch.md</a></li>
+        <li><a href="docs/hardware/rk1126b-serial-maintenance.md">docs/hardware/rk1126b-serial-maintenance.md</a></li>
+      </ol>
+    </section>
+
+    <footer>
+      SmartLab handover package · generated for direct zip transfer · 2026-06-11
+    </footer>
+  </main>
+</body>
+</html>

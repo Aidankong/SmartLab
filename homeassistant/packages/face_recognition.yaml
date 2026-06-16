@@ -10,11 +10,17 @@ automation:
       - condition: template
         value_template: "{{ trigger.json.is_known == true }}"
     action:
-      - service: tts.speak
-        target:
-          entity_id: tts.piper
+      - service: mqtt.publish
         data:
-          message: "{{ trigger.json.greeting }}"
+          topic: smartlab/alerts/tts
+          qos: 0
+          retain: false
+          payload: >-
+            {"kind":"face_known","name":{{ trigger.json.name | default("member") | tojson }},"message":{{ trigger.json.spoken_text | default(trigger.json.greeting | default("欢迎回来")) | tojson }},"spoken_text":{{ trigger.json.spoken_text | default(trigger.json.greeting | default("欢迎回来")) | tojson }}}
+      - service: persistent_notification.create
+        data:
+          title: "成员识别"
+          message: "{{ trigger.json.name | default('成员') }} 已进入实验室"
 
   - id: face_unknown_alert
     alias: "识别到陌生人 - 语音报警"
@@ -27,12 +33,16 @@ automation:
       - condition: template
         value_template: "{{ trigger.json.is_known == false }}"
     action:
-      - service: tts.speak
-        target:
-          entity_id: tts.piper
-        data:
-          message: "注意，检测到陌生人进入实验室"
       - service: persistent_notification.create
         data:
           title: "陌生人警报"
           message: "检测到陌生人进入，请查看监控"
+      - condition: template
+        value_template: "{{ trigger.json.announce | default(true) }}"
+      - service: mqtt.publish
+        data:
+          topic: smartlab/alerts/tts
+          qos: 0
+          retain: false
+          payload: >-
+            {"kind":"face_unknown","name":{{ trigger.json.name | default("unknown") | tojson }},"message":{{ trigger.json.message | default("检测到陌生人进入实验室") | tojson }},"spoken_text":{{ trigger.json.spoken_text | default("注意，检测到陌生人进入实验室") | tojson }}}

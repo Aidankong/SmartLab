@@ -1,0 +1,11 @@
+default_config:
+
+homeassistant:
+  packages: !include_dir_named packages
+
+mqtt:
+
+assist_pipeline:
+
+automation: !include automations.yaml
+script: !include scripts.yaml

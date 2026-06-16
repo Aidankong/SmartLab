@@ -1,0 +1,25 @@
+[Unit]
+Description=SmartLab Face Recognition (RK1126B)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=root
+WorkingDirectory=/opt/smartlab-face
+Environment=DATA_DIR=/opt/smartlab-face/data
+Environment=MODEL_DIR=/opt/smartlab-face/models
+Environment=CAMERA_DEVICE=/dev/video52
+Environment=FACE_PORT=5000
+Environment=FACE_POLL=0
+Environment=HA_WEBHOOK=
+Environment=HA_TOKEN=
+Environment=POLL_INTERVAL=1.0
+Environment=SIMILARITY_THRESHOLD=0.45
+EnvironmentFile=-/etc/smartlab/face.env
+ExecStart=/usr/bin/python3 /opt/smartlab-face/smartlab_face_node.py
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,459 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>SmartLab - Environment as a Robot</title>
+<style>:root {
+  --bg: #0f172a;
+  --surface: #1e293b;
+  --surface2: #334155;
+  --border: #475569;
+  --text: #e2e8f0;
+  --text2: #94a3b8;
+  --accent: #38bdf8;
+  --accent2: #818cf8;
+  --green: #4ade80;
+  --orange: #fb923c;
+  --red: #f87171;
+}
+* { margin: 0; padding: 0; box-sizing: border-box; }
+body {
+  font-family: -apple-system, 'Segoe UI', 'Noto Sans SC', sans-serif;
+  background: var(--bg);
+  color: var(--text);
+  line-height: 1.7;
+  display: flex;
+}
+nav {
+  width: 260px;
+  background: var(--surface);
+  border-right: 1px solid var(--border);
+  padding: 24px 16px;
+  position: fixed;
+  top: 0; left: 0;
+  height: 100vh;
+  overflow-y: auto;
+}
+nav h2 {
+  font-size: 14px;
+  color: var(--accent);
+  text-transform: uppercase;
+  letter-spacing: 2px;
+  margin-bottom: 20px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--border);
+}
+nav a {
+  display: block;
+  color: var(--text2);
+  text-decoration: none;
+  padding: 8px 12px;
+  border-radius: 6px;
+  font-size: 14px;
+  margin-bottom: 2px;
+}
+nav a:hover {
+  background: var(--surface2);
+  color: var(--accent);
+}
+nav .sub { font-size: 11px; color: var(--text2); padding: 2px 12px 10px; }
+main {
+  margin-left: 280px;
+  padding: 40px 48px;
+  max-width: 960px;
+}
+h1 {
+  font-size: 32px;
+  background: linear-gradient(135deg, var(--accent), var(--accent2));
+  -webkit-background-clip: text;
+  -webkit-text-fill-color: transparent;
+  margin-bottom: 8px;
+}
+.hero { color: var(--text2); font-size: 16px; margin-bottom: 40px; }
+section { margin-bottom: 48px; scroll-margin-top: 24px; }
+h2 {
+  font-size: 22px; color: var(--accent);
+  margin-bottom: 16px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--border);
+}
+h3 { font-size: 17px; color: var(--accent2); margin: 20px 0 12px; }
+h4 { font-size: 15px; color: var(--orange); margin: 16px 0 10px; }
+p { margin-bottom: 12px; }
+ul, ol { margin: 8px 0 16px 24px; }
+li { margin-bottom: 4px; }
+table {
+  width: 100%;
+  border-collapse: collapse;
+  margin: 12px 0 20px;
+  font-size: 14px;
+}
+th {
+  background: var(--surface2);
+  color: var(--accent);
+  text-align: left;
+  padding: 10px 14px;
+  font-weight: 600;
+  font-size: 12px;
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+}
+td { padding: 10px 14px; border-bottom: 1px solid var(--border); }
+tr:hover td { background: var(--surface); }
+.code {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 16px 20px;
+  font-family: 'Cascadia Code', 'Fira Code', monospace;
+  font-size: 13px;
+  line-height: 1.6;
+  overflow-x: auto;
+  margin: 12px 0 20px;
+  white-space: pre;
+  color: var(--green);
+}
+.checklist { list-style: none; margin-left: 0; }
+.checklist li::before {
+  content: '\2610';
+  margin-right: 8px;
+  color: var(--text2);
+}
+code {
+  background: var(--surface2);
+  padding: 2px 6px;
+  border-radius: 4px;
+  font-size: 13px;
+  color: var(--green);
+}
+@media (max-width: 900px) {
+  nav { display: none; }
+  main { margin-left: 0; padding: 24px; }
+}</style>
+</head>
+<body>
+<nav>
+  <h2>SmartLab Architecture</h2>
+  <a href="#sec0">Architecture Overview</a>
+<a href="#sec1">Hardware and Network</a>
+<a href="#sec2">ROS2 Nodes and Topics</a>
+<a href="#sec3">MQTT-ROS2 Bridge</a>
+<a href="#sec4">LLM Agent</a>
+<a href="#sec5">Rollout Plan</a>
+</nav>
+<main>
+  <h1>SmartLab - Environment as a Robot</h1>
+  <p class="hero">Turning a laboratory into a spatial intelligent agent with ROS2 as the central nervous system.</p>
+  <section id="sec0">
+<h2>SmartLab - Environment as a Robot</h2>
+<h3>Core Concept</h3>
+<p>The entire lab is a <strong>Spatial Agent</strong>. Cameras, speakers, robot arms, lights, and doors</p>
+<p>are all organs of this spatial robot, orchestrated by ROS2.</p>
+<table><thead><tr><th>Traditional Smart Home</th><th>Environment as a Robot</th></tr></thead><tbody>
+<tr><td>HA as hub, devices flat</td><td>ROS2 robot hub + HA environment</td></tr>
+<tr><td>Lights, switches, sensors</td><td>Robot arms, PTZ, mobile bases</td></tr>
+<tr><td>No spatial awareness</td><td>tf2 coordinates, spatial relationships</td></tr>
+<tr><td>Rule engine automation</td><td>LLM Agent intelligent decisions</td></tr>
+</tbody></table><h3>Three-Layer Architecture</h3>
+<div class="code">
+Layer 3 - AI Decision (4090 PC)
+  Local LLM (Qwen-32B + vLLM)
+  LLM Agent Node (Function Calling)
+  Role: NLU -&gt; task planning -&gt; tool calls -&gt; command execution
+
+Layer 2 - Robot Execution (Orange Pi 5)
+  ROS2 DDS Master
+  Face recognition (YuNet + SFace, NPU)
+  MQTT-ROS2 Bridge
+  Arm driver (MoveIt2, future)
+  Role: robot control, vision, translation, sensor collection
+
+Layer 1 - Sensor Terminal (RK1126B)
+  C930e camera + mic + Bluetooth speaker
+  Wyoming Satellite (voice)
+  Role: sensor collection, audio, lightweight preprocessing
+
+Environment Layer (Ubuntu PC running HA)
+  HA + Whisper + Piper + openWakeWord + Mosquitto
+  Role: lights, door, voice pipeline, smart home
+</div>
+<h3>Node Responsibilities</h3>
+<table><thead></thead><tbody><tr><td>Node</td><td>Role</td><td>Protocol</td><td>Runs</td></tr>
+<tr><td>4090 PC</td><td>Brain</td><td>ROS2 DDS</td><td>Qwen-32B, LLM Agent, Function Calling</td></tr>
+<tr><td>Orange Pi 5</td><td>Torso</td><td>ROS2 DDS + MQTT</td><td>ROS2 Master, face/vision, Bridge, arm driver</td></tr>
+<tr><td>RK1126B</td><td>Senses</td><td>MQTT/HTTP</td><td>Camera, voice, lightweight preprocessing</td></tr>
+<tr><td>Ubuntu PC (HA)</td><td>Environment</td><td>MQTT</td><td>HA, Whisper, Piper, lights, door</td></tr>
+</tbody></table><h3>Communication Protocols</h3>
+<table><thead></thead><tbody><tr><td>Protocol</td><td>Purpose</td><td>Nodes</td></tr>
+<tr><td>ROS2 DDS</td><td>Real-time robot communication</td><td>4090 PC, Orange Pi 5, future robots</td></tr>
+<tr><td>MQTT</td><td>IoT device message bus</td><td>RK1126B, Orange Pi 5 Bridge, HA, light nodes</td></tr>
+<tr><td>Bridge</td><td>ROS2-MQTT translation</td><td>Dual-subscribe relay on Orange Pi 5</td></tr>
+</tbody></table><h3>Key Design Decisions</h3>
+<ul>
+<li>HA is NOT replaced: HA excels at smart home, ROS2 handles robotics</li>
+<li>RK1126B does NOT run ROS2: Cortex-A7 + Buildroot too limited, uses MQTT</li>
+<li>Bridge runs on Orange Pi 5: sits in both DDS and MQTT networks</li>
+<li>msg strategy: String+JSON first, custom msgs when interfaces stabilize</li>
+</ul>
+<h3>Related Documents</h3>
+<ul>
+<li>[hardware-topology.md](hardware-topology.md)</li>
+<li>[ros2-nodes.md](ros2-nodes.md)</li>
+<li>[mqtt-bridge.md](mqtt-bridge.md)</li>
+<li>[llm-agent.md](llm-agent.md)</li>
+<li>[rollout.md](rollout.md)</li>
+</ul>
+</section>
+<section id="sec1">
+<h2>Hardware and Network Topology</h2>
+<h3>Hardware Inventory</h3>
+<table><thead><tr><th>Device</th><th>SoC</th><th>OS</th><th>IP</th><th>Role</th></tr></thead><tbody>
+<tr><td>Orange Pi 5 Plus</td><td>RK3588S (4xA76+4xA53, 6TOPS NPU)</td><td>Ubuntu 22.04 Jammy, kernel 5.10-rt89</td><td>192.168.50.55</td><td>ROS2 Master + Vision</td></tr>
+<tr><td>RK1126B</td><td>Cortex-A7</td><td>Buildroot 2024.02</td><td>192.168.50.50</td><td>Sensor terminal</td></tr>
+<tr><td>4090 PC</td><td>x86_64 + RTX 4090</td><td>Windows 11</td><td>TBD (wired)</td><td>LLM Agent</td></tr>
+<tr><td>Ubuntu PC (HA)</td><td>x86_64</td><td>Ubuntu Server</td><td>TBD (wired)</td><td>HA + Voice + MQTT</td></tr>
+<tr><td>ASUS RT-AC66U_B1 Router</td><td>-</td><td>-</td><td>192.168.50.1</td><td>ASUS_2.4 WiFi AP</td></tr>
+<tr><td>WiFi Light Node</td><td>ESP32</td><td>-</td><td>DHCP</td><td>Light control</td></tr>
+</tbody></table><h3>Network Topology</h3>
+<div class="code">
+                  ASUS_2.4 WiFi (192.168.50.0/24)
+                  +-----------------------------+
+                  |         ASUS RT-AC66U_B1 Router       |
+                  |        192.168.50.1         |
+                  +--+------+------+------+-----+
+                     |      |      |      |
+                     v      v      v      v
+                OrangePi  RK1126B  4090PC  UbuntuPC
+                .55       .50      wired  wired
+
+                ROS2 DDS domain 42 across OrangePi + 4090PC
+                MQTT on Mosquitto (Ubuntu PC or Orange Pi)
+</div>
+<h3>Orange Pi 5 Details</h3>
+<ul>
+<li>Hostname: orangepi5plus</li>
+<li>Kernel: 5.10.160-rt89-rockchip-rk3588 (PREEMPT_RT for real-time)</li>
+<li>WiFi: wlP2p33s0 (connected, 192.168.50.55)</li>
+<li>Ethernet: enP3p49s0 and enP4p65s0 (both DOWN, not connected)</li>
+<li>wlan1: second WiFi interface (DOWN)</li>
+<li>Docker: installed (docker0 bridge at 172.17.0.1)</li>
+<li>Serial debug: UART at 1500000 baud (accessible via COM7 on Windows)</li>
+<li>Access: SSH orangepi@192.168.50.55 (password: orangepi)</li>
+</ul>
+<h3>DDS Network Configuration</h3>
+<p>All ROS2 nodes must share the same domain ID:</p>
+<div class="code">
+export ROS_DOMAIN_ID=42
+</div>
+<p>If multicast is blocked on the router, configure static peers:</p>
+<div class="code">
+export FASTRTPS_DEFAULT_PROFILES_FILE=/path/to/profiles.xml
+</div>
+</section>
+<section id="sec2">
+<h2>ROS2 Node and Topic Design</h2>
+<h3>Node Map</h3>
+<p>Orange Pi 5 (ROS2 Master)</p>
+<p>+-- face_detector        # Face detection + recognition (NPU)</p>
+<p>+-- vision_processor    # Object detection / image analysis (NPU)</p>
+<p>+-- mqtt_bridge          # MQTT <-> ROS2 bidirectional relay</p>
+<p>+-- arm_driver           # Robot arm control (future, MoveIt2)</p>
+<p>+-- ptz_driver           # Camera PTZ control (future)</p>
+<p>+-- sensor_fusion        # Multi-sensor data fusion</p>
+<p>4090 PC</p>
+<p>+-- llm_agent            # LLM Agent with Function Calling</p>
+<h3>Topic Design (Phase 1: std_msgs/String + JSON)</h3>
+<h4>Perception Topics (ROS2 -> MQTT)</h4>
+<table><thead><tr><th>ROS2 Topic</th><th>MQTT Topic</th><th>Direction</th><th>Payload</th></tr></thead><tbody>
+<tr><td>/face/detection</td><td>smartlab/face/detection</td><td>publish</td><td>name, confidence</td></tr>
+<tr><td>/face/unknown</td><td>smartlab/face/unknown</td><td>publish</td><td>image_id</td></tr>
+<tr><td>/sensor/temperature</td><td>smartlab/sensor/temperature</td><td>publish</td><td>value, unit</td></tr>
+<tr><td>/arm/state</td><td>smartlab/arm/state</td><td>publish</td><td>joint angles, grip</td></tr>
+<tr><td>/vision/detection</td><td>smartlab/vision/detection</td><td>publish</td><td>objects list</td></tr>
+</tbody></table><h4>Control Topics (MQTT -> ROS2)</h4>
+<table><thead></thead><tbody><tr><td>MQTT Topic</td><td>ROS2 Topic</td><td>Direction</td><td>Payload</td></tr>
+<tr><td>smartlab/arm/command</td><td>/arm/command</td><td>subscribe</td><td>action, x, y, z</td></tr>
+<tr><td>smartlab/camera/ptz</td><td>/camera/ptz</td><td>subscribe</td><td>pan, tilt, speed</td></tr>
+<tr><td>smartlab/speech/tts</td><td>/speech/tts</td><td>subscribe</td><td>text</td></tr>
+<tr><td>smartlab/ha/command</td><td>/ha/command</td><td>subscribe</td><td>domain, action, entity</td></tr>
+</tbody></table><h4>LLM Agent Topics</h4>
+<table><thead></thead><tbody><tr><td>ROS2 Topic</td><td>Direction</td><td>Description</td></tr>
+<tr><td>/agent/command</td><td>subscribe</td><td>User voice/text input</td></tr>
+<tr><td>/agent/response</td><td>publish</td><td>LLM text response</td></tr>
+<tr><td>/agent/tool_call</td><td>publish</td><td>Structured tool call</td></tr>
+<tr><td>/agent/tool_result</td><td>subscribe</td><td>Tool execution result</td></tr>
+</tbody></table><h3>Message Strategy</h3>
+<p>Phase 1: std_msgs/String + JSON (fast prototyping, zero compile, easy MQTT passthrough)</p>
+<p>Phase 2 (future): custom .msg files when interfaces stabilize</p>
+</section>
+<section id="sec3">
+<h2>MQTT-ROS2 Bridge Design</h2>
+<h3>Architecture</h3>
+<p>ROS2 DDS                          MQTT (Mosquitto)</p>
+<p>+----------+                      +----------+</p>
+<table><thead><tr><th>/face/*</th><th></th><th>smartlab/*</th></tr></thead><tbody>
+<tr><td>/arm/*</td><td>Bridge (OPi5)</td><td></td></tr>
+<tr><td>/sensor/*</td><td><===================></td><td></td></tr>
+<tr><td>/camera/*</td><td>bidirectional</td><td></td></tr>
+<tr><td>/speech/*</td><td>relay</td><td></td></tr>
+</tbody></table><p>+----------+                      +----------+</p>
+<h3>Bridge Implementation</h3>
+<p>A single Python ROS2 node that:</p>
+<ol>
+<li>Subscribes to ROS2 topics -> publishes to MQTT (ROS2->MQTT)</li>
+<li>Subscribes to MQTT topics -> publishes to ROS2 (MQTT->ROS2)</li>
+</ol>
+<p>Since we use std_msgs/String + JSON, no message conversion needed.</p>
+<p>The JSON string passes through directly.</p>
+<h3>Topic Mapping Table</h3>
+<table><thead></thead><tbody><tr><td>ROS2 Topic</td><td>MQTT Topic</td><td>Direction</td></tr>
+<tr><td>/face/detection</td><td>smartlab/face/detection</td><td>ROS2->MQTT</td></tr>
+<tr><td>/face/unknown</td><td>smartlab/face/unknown</td><td>ROS2->MQTT</td></tr>
+<tr><td>/sensor/temperature</td><td>smartlab/sensor/temperature</td><td>ROS2->MQTT</td></tr>
+<tr><td>/arm/state</td><td>smartlab/arm/state</td><td>ROS2->MQTT</td></tr>
+<tr><td>/vision/detection</td><td>smartlab/vision/detection</td><td>ROS2->MQTT</td></tr>
+<tr><td>/arm/command</td><td>smartlab/arm/command</td><td>MQTT->ROS2</td></tr>
+<tr><td>/camera/ptz</td><td>smartlab/camera/ptz</td><td>MQTT->ROS2</td></tr>
+<tr><td>/speech/tts</td><td>smartlab/speech/tts</td><td>MQTT->ROS2</td></tr>
+<tr><td>/ha/command</td><td>smartlab/ha/command</td><td>MQTT->ROS2</td></tr>
+</tbody></table><h3>QoS Strategy</h3>
+<ul>
+<li>Sensor data (face, temperature): MQTT QoS 0 (some loss OK, high frequency)</li>
+<li>Control commands (arm, light, door): MQTT QoS 1 (must arrive)</li>
+<li>Retain: state topics use retain=true (new subscribers get last known state)</li>
+<li>Will: each device registers a will message for offline detection</li>
+</ul>
+<h3>Deployment</h3>
+<p>Runs on Orange Pi 5 as a systemd service.</p>
+<p>Dependencies: rclpy, paho-mqtt</p>
+<h3>Data Flow Example</h3>
+<ol>
+<li>RK1126B detects face -> MQTT publish smartlab/face/detection</li>
+<li>Bridge receives MQTT -> converts to ROS2 String msg</li>
+<li>Bridge publishes to /face/detection on ROS2 DDS</li>
+<li>LLM Agent subscribes to /face/detection -> reasons -> calls tools</li>
+<li>LLM publishes to /speech/tts on ROS2 DDS</li>
+<li>Bridge subscribes to /speech/tts -> publishes to smartlab/speech/tts</li>
+<li>RK1126B subscribes to smartlab/speech/tts -> TTS -> speaker</li>
+</ol>
+</section>
+<section id="sec4">
+<h2>LLM Agent Design</h2>
+<h3>Architecture</h3>
+<p>User voice/text</p>
+<p>v</p>
+<p>/agent/command (ROS2 topic)</p>
+<p>v</p>
+<p>LLM Agent Node (4090 PC)</p>
+<p>+-- Build context (sensor states, face log, arm position)</p>
+<p>+-- Send to local Qwen-32B via vLLM with tools definition</p>
+<p>+-- Parse response:</p>
+<p>+-- Wait for tool result on /agent/tool_result</p>
+<p>+-- Continue conversation if needed</p>
+<h3>Model Selection (RTX 4090, 24GB VRAM)</h3>
+<table><thead><tr><th>Model</th><th>Params</th><th>VRAM</th><th>Notes</th></tr></thead><tbody>
+<tr><td>Qwen2.5-32B-AWQ</td><td>32B</td><td>~18GB</td><td>Best balance</td></tr>
+<tr><td>Qwen3-30B-A3B</td><td>30B MoE</td><td>~18GB</td><td>Faster inference</td></tr>
+<tr><td>DeepSeek-R1-0528-Q4</td><td>~32B</td><td>~18GB</td><td>Strong reasoning</td></tr>
+</tbody></table><h3>Inference Engine</h3>
+<p>vLLM (recommended):</p>
+<p>python -m vllm.entrypoints.openai.api_server         --model Qwen/Qwen2.5-32B-Instruct-AWQ         --host 0.0.0.0 --port 8000         --enable-tool-call-parser</p>
+<h3>Function Calling Tools</h3>
+<table><thead></thead><tbody><tr><td>Tool</td><td>Parameters</td><td>Description</td></tr>
+<tr><td>control_arm</td><td>action, x, y, z</td><td>Move robot arm</td></tr>
+<tr><td>rotate_camera</td><td>pan, tilt, speed</td><td>Rotate PTZ camera</td></tr>
+<tr><td>control_light</td><td>room, state, brightness</td><td>Control lab lights via HA</td></tr>
+<tr><td>open_door</td><td>door</td><td>Open door lock</td></tr>
+<tr><td>speak</td><td>text</td><td>TTS broadcast</td></tr>
+<tr><td>query_face_log</td><td>count</td><td>Query recent face log</td></tr>
+<tr><td>query_sensors</td><td>sensor_type</td><td>Query current readings</td></tr>
+<tr><td>emergency_stop</td><td>target</td><td>Emergency stop</td></tr>
+</tbody></table><h3>Safety Layer</h3>
+<p>All LLM tool calls go through a safety validation node on Orange Pi 5:</p>
+<p>LLM tool_call -> Safety Node -> actual driver node</p>
+<p>Check limits:</p>
+<ul>
+<li>Arm joint angles within range</li>
+<li>Arm speed below threshold</li>
+<li>PTZ angles within bounds</li>
+<li>No collision risk</li>
+<li>Reject dangerous commands</li>
+</ul>
+<h3>End-to-End Example</h3>
+<ol>
+<li>RK1126B detects face -> MQTT -> Bridge -> /face/detection</li>
+<li>LLM Agent receives: name=zhang, confidence=0.95</li>
+<li>LLM reasons: greet visitor, wave arm</li>
+<li>LLM calls: speak(Welcome Zhang), control_arm(action=wave)</li>
+<li>Safety node validates arm motion</li>
+<li>Arm driver executes wave</li>
+<li>Bridge -> MQTT -> RK1126B -> Bluetooth speaker plays greeting</li>
+</ol>
+</section>
+<section id="sec5">
+<h2>Phased Rollout Plan</h2>
+<h3>Phase 0: Verify Orange Pi 5 ROS2 Environment</h3>
+<ul class="checklist">
+<li>SSH into Orange Pi 5 (192.168.50.55, orangepi/orangepi)</li>
+<li>Verify ROS2: ros2 --version, echo</li>
+<li>Set ROS_DOMAIN_ID=42 in ~/.bashrc</li>
+<li>Test: ros2 topic list, ros2 node list</li>
+<li>Verify DDS discovery between Orange Pi 5 and 4090 PC</li>
+</ul>
+<h3>Phase 1: MQTT Bridge MVP</h3>
+<ul class="checklist">
+<li>Write bridge node (Python, rclpy + paho-mqtt)</li>
+<li>Deploy on Orange Pi 5</li>
+<li>Configure Mosquitto on Orange Pi 5 or Ubuntu PC</li>
+<li>Test bidirectional: publish MQTT -> receive ROS2 topic and vice versa</li>
+<li>Integrate with existing HA MQTT auto-discovery</li>
+</ul>
+<h3>Phase 2: Face Recognition Migration</h3>
+<ul class="checklist">
+<li>Port face recognition from RK1126B to Orange Pi 5</li>
+<li>Use NPU acceleration (rknn-toolkit2 or ONNX Runtime)</li>
+<li>RK1126B keeps camera capture only, sends frames via MQTT/HTTP</li>
+<li>Orange Pi 5 publishes /face/detection via ROS2</li>
+<li>Bridge forwards to MQTT for HA consumption</li>
+</ul>
+<h3>Phase 3: LLM Agent</h3>
+<ul class="checklist">
+<li>Install vLLM on 4090 PC</li>
+<li>Download Qwen2.5-32B-Instruct-AWQ</li>
+<li>Write LLM Agent ROS2 node</li>
+<li>Define Function Calling tools</li>
+<li>Connect voice pipeline: /agent/command from ASR, /agent/response to TTS</li>
+<li>End-to-end test: voice question -> LLM -> voice answer</li>
+</ul>
+<h3>Phase 4: Robot Arm (Future)</h3>
+<ul class="checklist">
+<li>Select robot arm hardware</li>
+<li>Install MoveIt2 on Orange Pi 5</li>
+<li>Write arm driver ROS2 node</li>
+<li>Add arm tools to LLM Function Calling</li>
+<li>Safety validation node</li>
+<li>End-to-end: voice command -> LLM -> arm motion</li>
+</ul>
+<h3>Phase 5: Drone Patrol (Future, Optional)</h3>
+<ul class="checklist">
+<li>Crazyflie 2.1+ hardware</li>
+<li>Lighthouse 2 positioning (2x SteamVR base stations)</li>
+<li>Offboard control node on Orange Pi 5</li>
+<li>LLM drone tools: patrol(), inspect(), return_home()</li>
+<li>Geofencing and safety limits</li>
+</ul>
+<h3>Dependencies</h3>
+<p>Phase 0 (ROS2 env)</p>
+<p>v</p>
+<p>Phase 1 (MQTT Bridge)</p>
+<p>+---> Phase 2 (Face on OPi5)</p>
+<p>+---> Phase 3 (LLM Agent)</p>
+<p>v</p>
+<p>Phase 4 (Robot Arm)</p>
+<p>v</p>
+<p>Phase 5 (Drone, optional)</p>
+</section>
+</main>
+</body>
+</html>

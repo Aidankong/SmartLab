@@ -1,0 +1,27 @@
+[Unit]
+Description=SmartLab Web Console
+Documentation=file:/opt/smartlab-web-console/README.md
+Wants=network-online.target
+After=network-online.target smartlab-face.service home-assistant@homeassistant.service
+
+[Service]
+Type=simple
+WorkingDirectory=/opt/smartlab-web-console
+Environment=SMARTLAB_CONSOLE_HOST=0.0.0.0
+Environment=SMARTLAB_CONSOLE_PORT=8088
+Environment=SMARTLAB_FACE_API=http://127.0.0.1:5000
+Environment=SMARTLAB_HA_BASE=http://127.0.0.1:8123
+Environment=SMARTLAB_ANNOUNCEMENTS_CONFIG=/etc/smartlab/announcements.json
+EnvironmentFile=-/etc/smartlab/web-console.env
+ExecStart=/usr/bin/python3 /opt/smartlab-web-console/smartlab_web_console.py
+Restart=on-failure
+RestartSec=3
+TimeoutStopSec=10
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectHome=true
+ProtectSystem=full
+ReadWritePaths=/etc/smartlab /tmp
+
+[Install]
+WantedBy=multi-user.target

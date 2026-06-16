@@ -16,6 +16,7 @@ Environment=HA_WEBHOOK=
 Environment=HA_TOKEN=
 Environment=POLL_INTERVAL=1.0
 Environment=SIMILARITY_THRESHOLD=0.45
+EnvironmentFile=-/etc/smartlab/face.env
 ExecStart=/usr/bin/python3 /opt/smartlab-face/smartlab_face_node.py
 Restart=always
 RestartSec=10

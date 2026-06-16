@@ -1,0 +1,244 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>SmartLab 控制台</title>
+  <link rel="stylesheet" href="/static/styles.css">
+  <script src="/static/app.js" defer></script>
+</head>
+<body>
+  <header class="status-bar">
+    <div class="brand-block">
+      <span class="brand-mark">SL</span>
+      <div>
+        <h1>SmartLab 控制台</h1>
+        <p>Orange Pi 设备与人脸识别维护面板</p>
+      </div>
+    </div>
+    <div class="status-cluster">
+      <label class="token-field" for="adminToken">
+        <span class="field-label">管理员令牌</span>
+        <input id="adminToken" type="password" autocomplete="off" placeholder="远程维护时填写，留空用于本机">
+      </label>
+      <span id="connectionStatus" class="badge badge-muted" role="status">等待连接</span>
+      <span id="lastRefresh" class="refresh-time">尚未刷新</span>
+    </div>
+  </header>
+
+  <nav class="nav-tabs" role="tablist" aria-label="SmartLab 控制台导航">
+    <button id="overviewTab" type="button" class="active" data-tab="overview" aria-selected="true" aria-controls="overview" role="tab">总览</button>
+    <button id="facesTab" type="button" data-tab="faces" aria-selected="false" aria-controls="faces" role="tab">人脸标注</button>
+    <button id="announcementsTab" type="button" data-tab="announcements" aria-selected="false" aria-controls="announcements" role="tab">播报设置</button>
+    <button id="deviceTab" type="button" data-tab="device" aria-selected="false" aria-controls="device" role="tab">设备维护</button>
+    <button id="diagnosticsTab" type="button" data-tab="diagnostics" aria-selected="false" aria-controls="diagnostics" role="tab">诊断日志</button>
+  </nav>
+
+  <main>
+    <section id="overview" class="page active" role="tabpanel" aria-labelledby="overviewTab">
+      <div class="section-heading">
+        <h2 id="overviewTitle">运行总览</h2>
+        <span class="badge badge-info">本机维护</span>
+      </div>
+      <div class="toolbar">
+        <button id="refreshHealth" class="button primary" type="button">刷新状态</button>
+        <button id="openCameraLive" class="button" type="button">实时画面</button>
+        <a id="openHomeAssistant" class="button link-button disabled" target="_blank" rel="noopener noreferrer" aria-disabled="true">Home Assistant</a>
+      </div>
+      <div id="overviewGrid" class="grid overview-grid">
+        <article class="panel">
+          <h3>状态加载中</h3>
+          <p class="empty-state">等待健康检查结果</p>
+        </article>
+      </div>
+      <div class="panel recent-events-panel">
+        <h2>最近事件</h2>
+        <div id="recentEvents" class="empty-state">事件列表稍后加载</div>
+      </div>
+    </section>
+
+    <section id="faces" class="page" role="tabpanel" aria-labelledby="facesTab" hidden>
+      <div class="section-heading">
+        <h2 id="facesTitle">人脸工作台</h2>
+        <span class="badge badge-muted">人工复核</span>
+      </div>
+      <div class="toolbar faces-toolbar">
+        <div id="faceFilters" class="segmented" role="group" aria-label="人脸事件筛选">
+          <button type="button" class="active" data-status="unknown" aria-pressed="true">未知</button>
+          <button type="button" data-status="known" aria-pressed="false">已知</button>
+          <button type="button" data-status="ignored" aria-pressed="false">忽略</button>
+          <button type="button" data-status="deleted" aria-pressed="false">删除</button>
+          <button type="button" data-status="all" aria-pressed="false">全部</button>
+        </div>
+        <button id="refreshFaces" class="button primary" type="button">刷新人脸</button>
+      </div>
+      <div class="face-workbench">
+        <article class="panel">
+          <h2>事件</h2>
+          <div id="faceEvents" class="empty-state">暂无事件数据</div>
+        </article>
+        <article class="panel">
+          <h2>预览</h2>
+          <div id="facePreview" class="face-preview empty-state">请选择事件</div>
+        </article>
+        <article class="panel">
+          <h2>标注</h2>
+          <label class="field-label" for="existingPerson">归入已有人员</label>
+          <select id="existingPerson">
+            <option value="">请选择人员</option>
+          </select>
+          <label class="field-label" for="newPerson">新建人员</label>
+          <input id="newPerson" type="text" autocomplete="off" placeholder="输入人员名称">
+          <div class="action-grid">
+            <button type="button" class="button" data-action="assign_existing">归入已有</button>
+            <button type="button" class="button" data-action="reassign">重新归属</button>
+            <button type="button" class="button" data-action="create_person">新建人员</button>
+            <button type="button" class="button" data-action="keep_unknown">保持未知</button>
+            <button type="button" class="button" data-action="mark_false_positive">标为非人脸</button>
+            <button type="button" class="button danger" data-action="delete_event">软删除</button>
+          </div>
+        </article>
+      </div>
+      <article id="manualFaceUpload" class="panel manual-upload-panel">
+        <div class="section-heading">
+          <h2>手动上传样本</h2>
+          <span id="faceUploadStatus" class="badge badge-muted" role="status">等待上传</span>
+        </div>
+        <div class="manual-upload-grid">
+          <label class="field-label" for="uploadPerson">加入已有人员</label>
+          <select id="uploadPerson">
+            <option value="">请选择人员</option>
+          </select>
+          <label class="field-label" for="uploadNewPerson">或新建人员</label>
+          <input id="uploadNewPerson" type="text" autocomplete="off" placeholder="输入新人员名称">
+          <label class="field-label" for="uploadGreeting">欢迎词</label>
+          <input id="uploadGreeting" type="text" autocomplete="off" placeholder="可选，例如：欢迎回来主人">
+          <label class="field-label" for="facePhotoUpload">照片</label>
+          <input id="facePhotoUpload" type="file" accept="image/*">
+          <div class="manual-upload-actions">
+            <button id="uploadFaceSample" class="button primary" type="button">上传样本</button>
+            <button id="captureCurrentFrameSample" class="button" type="button">当前画面录入</button>
+          </div>
+        </div>
+      </article>
+      <div class="panel queue-panel">
+        <div class="section-heading">
+          <h2>待提交队列</h2>
+          <div class="button-row">
+            <button id="applyQueue" class="button primary" type="button">同步标注</button>
+            <button id="clearQueue" class="button" type="button">清空队列</button>
+          </div>
+        </div>
+        <div id="annotationQueue" class="empty-state">队列为空</div>
+      </div>
+    </section>
+
+    <section id="announcements" class="page" role="tabpanel" aria-labelledby="announcementsTab" hidden>
+      <div class="section-heading">
+        <h2 id="announcementsTitle">播报设置</h2>
+        <span id="announcementStatus" class="badge badge-muted" role="status">等待加载</span>
+      </div>
+      <div class="toolbar">
+        <button id="loadAnnouncements" class="button" type="button">读取配置</button>
+        <button id="saveAnnouncements" class="button primary" type="button">保存配置</button>
+      </div>
+      <div class="grid">
+        <article class="panel">
+          <h3>默认欢迎语</h3>
+          <label class="field-label" for="defaultKnownText">已知人员默认文案</label>
+          <input id="defaultKnownText" type="text" autocomplete="off" placeholder="欢迎回来">
+        </article>
+        <article class="panel">
+          <h3>陌生人提示</h3>
+          <label class="checkbox-line" for="strangerEnabled">
+            <input id="strangerEnabled" type="checkbox">
+            <span>启用陌生人播报</span>
+          </label>
+          <label class="field-label" for="strangerText">陌生人文案</label>
+          <input id="strangerText" type="text" autocomplete="off" placeholder="检测到陌生人">
+        </article>
+      </div>
+      <article class="panel person-announcement-panel">
+        <div class="section-heading">
+          <h3>人员专属播报</h3>
+          <span class="badge badge-muted">按已注册人员生成</span>
+        </div>
+        <div id="personAnnouncements" class="person-announcements empty-state">等待人员列表</div>
+      </article>
+      <article class="panel preview-panel">
+        <h3>测试播报</h3>
+        <div class="inline-form">
+          <label class="field-label" for="previewAnnouncementText">测试播报文案</label>
+          <input id="previewAnnouncementText" type="text" autocomplete="off" placeholder="输入要测试的播报文案">
+          <button id="previewAnnouncement" class="button" type="button">测试播报</button>
+        </div>
+      </article>
+    </section>
+
+    <section id="device" class="page" role="tabpanel" aria-labelledby="deviceTab" hidden>
+      <div class="section-heading">
+        <h2 id="deviceTitle">设备维护</h2>
+        <span class="badge badge-warning">谨慎操作</span>
+      </div>
+      <div class="toolbar">
+        <button id="refreshDevice" class="button primary" type="button">刷新设备状态</button>
+        <span id="serviceRestartStatus" class="refresh-time" role="status">尚未执行维护操作</span>
+      </div>
+      <div class="grid">
+        <article class="panel">
+          <h3>网络</h3>
+          <div id="networkSummary" class="summary-list">等待刷新</div>
+        </article>
+        <article class="panel">
+          <h3>摄像头</h3>
+          <div id="cameraSummary" class="summary-list">等待刷新</div>
+        </article>
+        <article class="panel">
+          <h3>服务控制</h3>
+          <div class="button-row">
+            <button type="button" class="command-button" data-service="face">重启人脸服务</button>
+            <button type="button" class="command-button" data-service="web-console">重启控制台</button>
+          </div>
+        </article>
+      </div>
+    </section>
+
+    <section id="diagnostics" class="page" role="tabpanel" aria-labelledby="diagnosticsTab" hidden>
+      <div class="section-heading">
+        <h2 id="diagnosticsTitle">诊断日志</h2>
+        <span class="badge badge-muted">待采集</span>
+      </div>
+      <div class="toolbar">
+        <button id="refreshDiagnostics" class="button primary" type="button">生成诊断</button>
+      </div>
+      <pre id="diagnosticsOutput" class="log-box">尚未生成诊断</pre>
+    </section>
+  </main>
+
+  <div id="cameraLiveDialog" class="camera-modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="cameraLiveTitle" hidden>
+    <div class="camera-modal">
+      <div class="section-heading">
+        <h2 id="cameraLiveTitle">Camera 实时画面</h2>
+        <button id="closeCameraLive" class="button" type="button" aria-label="关闭实时画面">关闭</button>
+      </div>
+      <div class="camera-controls">
+        <div id="cameraRotationControls" class="segmented camera-rotation-controls" role="group" aria-label="Camera 旋转角度">
+          <button type="button" data-camera-rotate="0" aria-pressed="false">0°</button>
+          <button type="button" data-camera-rotate="90" aria-pressed="false">90°</button>
+          <button type="button" data-camera-rotate="180" aria-pressed="false">180°</button>
+          <button type="button" data-camera-rotate="270" aria-pressed="false">270°</button>
+        </div>
+        <button id="recommendCameraRotation" class="button" type="button" data-camera-rotate="90">推荐 90°</button>
+      </div>
+      <div class="camera-live-frame">
+        <img id="cameraLiveImage" alt="Camera 实时画面">
+      </div>
+      <div id="cameraLiveStatus" class="refresh-time camera-live-status" role="status">尚未打开画面</div>
+    </div>
+  </div>
+
+  <template id="loadingTemplate">
+    <div class="loading-row" role="status">正在加载...</div>
+  </template>
+</body>
+</html>

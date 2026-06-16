@@ -5,7 +5,7 @@
 ## 当前架构
 
 - Ubuntu/HA 主机：规划运行 Home Assistant、MQTT、Whisper、Piper、openWakeWord；当前主机尚未就位。
-- RK1126B：C930e 摄像头/麦克风、LF02 蓝牙音响、Wyoming Satellite、人脸识别服务；已通过 `RoboticLab` WiFi 接入局域网，当前固定地址为 `192.168.10.50`。
+- RK1126B：C930e 摄像头/麦克风、LF02 蓝牙音响、Wyoming Satellite、人脸识别服务；已通过 `ASUS_2.4` WiFi 接入局域网，当前固定地址为 `192.168.50.50`。
 - 灯光：改为 WiFi 开发板 + 隔离继电器/接触器，由 HA 通过 MQTT 或 HTTP 控制。
 - 门禁：自动/语音开门功能目前为待审批状态，默认关闭。
 
@@ -16,6 +16,7 @@
 - WiFi 灯控节点设计：`docs/hardware/wifi-light-switch-node.md`
 - RK1126B 人脸节点：`rk1126b/face-recognition/README.md`
 - RK1126B 蓝牙音频：`rk1126b/bluetooth-audio/README.md`
+- RK1126B 串口应急维护/上位机：`docs/hardware/rk1126b-serial-maintenance.md`
 - Zigbee/ZHA 接入：`docs/hardware/zigbee-zha-setup.md`
 - RK1126B 刷机：`docs/hardware/rk1126b-flash-linux.md`
 - Roboflow Supervision 评估：`docs/plans/2026-05-22-supervision-evaluation.md`

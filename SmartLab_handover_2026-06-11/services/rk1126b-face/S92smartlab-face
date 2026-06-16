@@ -1,0 +1,84 @@
+#!/bin/sh
+# SmartLab face recognition service for Buildroot-style init systems.
+
+FACE_DIR="${SMARTLAB_FACE_DIR:-/opt/smartlab-face}"
+FACE_SCRIPT="${FACE_DIR}/smartlab_face_node.py"
+ENV_FILE="${SMARTLAB_FACE_ENV:-/etc/smartlab/face.env}"
+PID_FILE="${SMARTLAB_FACE_PID:-/tmp/smartlab-face.pid}"
+LOG_FILE="${SMARTLAB_FACE_LOG:-/tmp/smartlab-face.log}"
+
+load_env() {
+  if [ -f "$ENV_FILE" ]; then
+    set -a
+    # shellcheck disable=SC1090
+    . "$ENV_FILE"
+    set +a
+  fi
+  export DATA_DIR="${DATA_DIR:-${FACE_DIR}/data}"
+  export MODEL_DIR="${MODEL_DIR:-${FACE_DIR}/models}"
+}
+
+is_running() {
+  [ -f "$PID_FILE" ] || return 1
+  pid="$(cat "$PID_FILE" 2>/dev/null || true)"
+  [ -n "$pid" ] || return 1
+  [ -d "/proc/$pid" ] || return 1
+  tr '\0' ' ' < "/proc/$pid/cmdline" 2>/dev/null | grep -q "$FACE_SCRIPT"
+}
+
+start_face() {
+  if is_running; then
+    echo "smartlab-face already running: $(cat "$PID_FILE")"
+    return 0
+  fi
+  load_env
+  mkdir -p "$(dirname "$PID_FILE")" "$(dirname "$LOG_FILE")"
+  cd "$FACE_DIR" || return 1
+  nohup python3 -u "$FACE_SCRIPT" >> "$LOG_FILE" 2>&1 &
+  echo "$!" > "$PID_FILE"
+  echo "started smartlab-face: $(cat "$PID_FILE")"
+}
+
+stop_face() {
+  if ! is_running; then
+    rm -f "$PID_FILE"
+    echo "smartlab-face is not running"
+    return 0
+  fi
+  pid="$(cat "$PID_FILE")"
+  kill "$pid" 2>/dev/null || true
+  for _ in 1 2 3 4 5; do
+    [ -d "/proc/$pid" ] || break
+    sleep 1
+  done
+  if [ -d "/proc/$pid" ]; then
+    kill -9 "$pid" 2>/dev/null || true
+  fi
+  rm -f "$PID_FILE"
+  echo "stopped smartlab-face"
+}
+
+case "${1:-start}" in
+  start)
+    start_face
+    ;;
+  stop)
+    stop_face
+    ;;
+  restart)
+    stop_face
+    start_face
+    ;;
+  status)
+    if is_running; then
+      echo "smartlab-face running: $(cat "$PID_FILE")"
+      exit 0
+    fi
+    echo "smartlab-face stopped"
+    exit 3
+    ;;
+  *)
+    echo "Usage: $0 {start|stop|restart|status}"
+    exit 2
+    ;;
+esac

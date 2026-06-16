@@ -6,9 +6,9 @@
 
 | 物料 | 数量 | 用途 | 当前状态 | 下一步 |
 |---|---:|---|---|---|
-| Ubuntu/HA 主机 | 1 | Home Assistant 中枢，运行 HA、Whisper、Piper、openWakeWord、MQTT | 尚未就位 | 到位后接入 `RoboticLab` 局域网，启动中枢服务并完成 HA 初始设置 |
-| 正点原子 ATK-DLRV1126B | 1 | 门口边缘节点，接 C930e、麦克风、蓝牙音响，运行语音节点和人脸识别 | 已刷入 Buildroot 2024.02，串口/SSH 可登录，已接入 `RoboticLab` WiFi；当前固定地址为 `192.168.10.50` | 后续重点验证重启自恢复、HA 接入和 Wyoming Satellite |
-| TR1800 路由器 | 1 | 实验室局域网，连接 Ubuntu、RK1126B、手机等 | 已用于现场局域网，SSID 为 `RoboticLab` | 后续将 Ubuntu/HA 主机接入同一局域网 |
+| Ubuntu/HA 主机 | 1 | Home Assistant 中枢，运行 HA、Whisper、Piper、openWakeWord、MQTT | 尚未就位 | 到位后接入 `ASUS_2.4` 局域网，启动中枢服务并完成 HA 初始设置 |
+| 正点原子 ATK-DLRV1126B | 1 | 门口边缘节点，接 C930e、麦克风、蓝牙音响，运行语音节点和人脸识别 | 已刷入 Buildroot 2024.02，串口/SSH 可登录，已接入 `ASUS_2.4` WiFi；当前固定地址为 `192.168.50.50` | 后续重点验证重启自恢复、HA 接入和 Wyoming Satellite |
+| ASUS RT-AC66U_B1 路由器 | 1 | 实验室局域网，连接 Ubuntu、RK1126B、手机等 | 已用于现场局域网，SSID 为 `ASUS_2.4` | 后续将 Ubuntu/HA 主机接入同一局域网 |
 | 罗技 C930e | 1 | 门口摄像头，同时使用自带 USB 麦克风 | 已接 RK1126B，视频 `/dev/video52`，麦克风测试通过 | 后续固定安装角度并接入语音节点 |
 
 ## 物料/方案状态
@@ -19,7 +19,7 @@
 | LF02 蓝牙音箱 | 1 | 播放欢迎语、陌生人提示、语音控制反馈 | 已与 RK1126B 配对、信任并连接；PulseAudio 输出测试通过 | 后续验证重启后自动重连和 HA TTS 播报 |
 | Zigbee USB 协调器 | 1 | 原计划用于 ZHA；灯光控制已改为 WiFi 开发板方案 | 已插入 Windows 时可见 USB 串口类设备 | 暂不作为灯光主链路，可保留给后续传感器或备用方案 |
 | Zigbee 灯光开关 | 1 | 原计划替换实验室灯光开关 | 方案废弃为主链路 | 不再用于灯光主控，避免继续按 Zigbee 方案施工 |
-| WiFi 开发板灯控节点 | 1 | 通过 `RoboticLab` WiFi 接入局域网，控制隔离继电器/接触器实现灯光开关 | 新方案，待选型和台架验证 | 先实现本地 HTTP 控制，再预留 MQTT 接入 HA |
+| WiFi 开发板灯控节点 | 1 | 通过 `ASUS_2.4` WiFi 接入局域网，控制隔离继电器/接触器实现灯光开关 | 新方案，待选型和台架验证 | 先实现本地 HTTP 控制，再预留 MQTT 接入 HA |
 
 ## 门禁相关：待确认
 
@@ -55,7 +55,7 @@
 - C930e 已接 RK1126B，视频和麦克风均可用。
 
 - RK1126B 已刷 Linux 后：
-- 保持 RK1126B 接入 `RoboticLab` WiFi，固定地址 `192.168.10.50`。
+- 保持 RK1126B 接入 `ASUS_2.4` WiFi，固定地址 `192.168.50.50`。
 - 待 Ubuntu/HA 到位后，确认 RK1126B 能访问 Ubuntu。
 - C930e `/dev/video52` 和 USB 麦克风已测试通过。
 
